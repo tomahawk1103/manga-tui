@@ -1,28 +1,69 @@
 const MANGAONI_ORIGIN = "https://manga-oni.com";
 const MANGADEX_API = "https://api.mangadex.org";
 const WEEBCENTRAL_ORIGIN = "https://weebcentral.com";
+const INMANGA_ORIGIN = "https://inmanga.com";
+const INMANGA_CDN_ORIGIN = "https://cdn1.intomanga.com";
+const LEERCAPITULO_ORIGIN = "https://www.leercapitulo.co";
+const MANGAPILL_ORIGIN = "https://mangapill.com";
+const COMIZY_ORIGIN = "https://comizy.io";
+const COMIZY_API = "https://api.comizy.io";
 const MANGAONI_SERIES_ID = /^(manga|manhwa|manhua|novela)\/[a-z0-9_-]+$/i;
 const MANGADEX_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const INMANGA_UUID = MANGADEX_UUID;
 const WEEBCENTRAL_ID = /^[A-Z0-9]{10,40}$/i;
+const LEERCAPITULO_SERIES_ID = /^[a-z0-9][a-z0-9/_-]{1,180}$/i;
+const LEERCAPITULO_CHAPTER_ID = /^\/?leer\/[a-z0-9._/-]{2,220}$/i;
+const MANGAPILL_SERIES_ID = /^\/?manga\/\d+\/[a-z0-9._-]+$/i;
+const MANGAPILL_CHAPTER_ID = /^\/?chapters\/[\d-]+\/[a-z0-9._-]+$/i;
+const COMIZY_SERIES_ID = /^[a-z0-9][a-z0-9_-]{1,120}$/i;
+const COMIZY_CHAPTER_ID = /^[a-z0-9_-]{1,80}$/i;
 const CHAPTER_DIGITS = /^\d+$/;
 const CHAPTERS_PER_PAGE = 50;
 const USER_AGENT = "MangoraWeb/1.0 (https://github.com/tomahawk1103/manga-tui)";
 const WEEBCENTRAL_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0";
+const BROWSER_CHROME_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36";
 const EXACT_ALLOWED_IMAGE_HOSTS = new Set([
   "uploads.mangadex.org",
   "oni.ntr-files.online",
   "manga-oni.com",
   "temp.compsci88.com",
   "weebcentral.com",
+  "inmanga.com",
+  "www.inmanga.com",
+  "cdn1.intomanga.com",
+  "pack-yak.intomanga.com",
+  "www.leercapitulo.co",
+  "leercapitulo.co",
+  "t34798ndc.com",
+  "mangapill.com",
+  "www.mangapill.com",
+  "cdn.readdetectiveconan.com",
+  "readdetectiveconan.com",
+  "comizy.io",
+  "www.comizy.io",
+  "api.comizy.io",
+  "cmzcdn.org",
 ]);
-const ALLOWED_IMAGE_SUFFIXES = [
+const WEEBCENTRAL_IMAGE_SUFFIXES = [
   ".planeptune.us",
   ".lastation.us",
   ".lowee.us",
   ".leanbox.us",
   ".compsci88.com",
   ".weebcentral.com",
+];
+const ALLOWED_IMAGE_SUFFIXES = [
+  ...WEEBCENTRAL_IMAGE_SUFFIXES,
+  ".inmanga.com",
+  ".intomanga.com",
+  ".leercapitulo.co",
+  ".t34798ndc.com",
+  ".mangapill.com",
+  ".readdetectiveconan.com",
+  ".comizy.io",
+  ".cmzcdn.org",
 ];
 
 function isAllowedImageHost(hostname: string): boolean {
@@ -34,7 +75,7 @@ function isAllowedImageHost(hostname: string): boolean {
 function isWeebCentralHost(hostname: string): boolean {
   const lower = hostname.toLowerCase();
   if (lower === "weebcentral.com" || lower === "temp.compsci88.com") return true;
-  return ALLOWED_IMAGE_SUFFIXES.some((suffix) => lower.endsWith(suffix));
+  return WEEBCENTRAL_IMAGE_SUFFIXES.some((suffix) => lower.endsWith(suffix));
 }
 
 const CORS_HEADERS: Record<string, string> = {
@@ -123,7 +164,7 @@ function plainText(html: string): string {
     .trim();
 }
 
-function buildImageProxyUrl(requestUrl: URL, targetUrl: string): string {
+function buildImageProxyUrl(requestUrl: URL, targetUrl: string, provider?: string): string {
   const proxy = new URL("./v1/image", requestUrl);
   // Ensure relative resolution works both at `/v1/...` and `/api/mangaoni/v1/...`
   const marker = requestUrl.pathname.indexOf("/v1/");
@@ -134,6 +175,9 @@ function buildImageProxyUrl(requestUrl: URL, targetUrl: string): string {
   }
   proxy.search = "";
   proxy.searchParams.set("url", targetUrl);
+  if (provider) {
+    proxy.searchParams.set("provider", provider);
+  }
   return proxy.href;
 }
 
@@ -915,7 +959,7 @@ async function weebCentralPages(requestUrl: URL, chapterId: string): Promise<{ p
   for (const match of html.matchAll(/<img\b[^>]*\bsrc="(https:\/\/[^"]+)"/gi)) {
     const imgUrl = match[1];
     if (!imgUrl || imgUrl.includes("/static/")) continue;
-    pages.push(buildImageProxyUrl(requestUrl, imgUrl));
+    pages.push(buildImageProxyUrl(requestUrl, imgUrl, "weebcentral"));
   }
   if (pages.length === 0) {
     throw new Error("WeebCentral no devolvió páginas para este capítulo");
@@ -923,7 +967,1047 @@ async function weebCentralPages(requestUrl: URL, chapterId: string): Promise<{ p
   return { pages };
 }
 
-async function proxyImage(rawUrl: string): Promise<Response> {
+function upgradeHttpsUrl(raw: string, origin: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  try {
+    const resolved = new URL(trimmed, origin);
+    if (resolved.protocol === "http:") resolved.protocol = "https:";
+    return resolved.href;
+  } catch {
+    return "";
+  }
+}
+
+/* =========================== InManga =========================== */
+
+async function upstreamInmanga(path: string, init?: RequestInit): Promise<Response> {
+  const response = await fetchWithTimeout(INMANGA_ORIGIN + path, {
+    ...init,
+    headers: {
+      "User-Agent": BROWSER_CHROME_UA,
+      Accept: "*/*",
+      "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
+      Referer: `${INMANGA_ORIGIN}/`,
+      ...init?.headers,
+    },
+  });
+  if (!response.ok) throw new Error(`InManga respondió ${response.status}`);
+  return response;
+}
+
+function parseInmangaConsultResults(html: string, requestUrl: URL): NormalizedSeriesSummary[] {
+  const items: NormalizedSeriesSummary[] = [];
+  const seen = new Set<string>();
+  const linkRegex =
+    /<a\b[^>]*\bhref="[^"]*\/ver\/manga\/[^/"]+\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?"[^>]*>([\s\S]*?)<\/a>/gi;
+
+  for (const match of html.matchAll(linkRegex)) {
+    const id = match[1].toLowerCase();
+    if (seen.has(id)) continue;
+    seen.add(id);
+
+    const body = match[2];
+    const title = plainText(body.match(/<h4\b[^>]*>([\s\S]*?)<\/h4>/i)?.[1] ?? "") || "Sin título";
+    const imgMatch =
+      body.match(/<img\b[^>]*\bdata-src="([^"]+)"/i)?.[1] ??
+      body.match(/<img\b[^>]*\bsrc="([^"]+)"/i)?.[1] ??
+      "";
+    const coverRaw =
+      (imgMatch && upgradeHttpsUrl(imgMatch, INMANGA_ORIGIN)) ||
+      `${INMANGA_CDN_ORIGIN}/i/m/${id}/t/o/${id}.jpg`;
+
+    items.push({
+      id,
+      provider: "inmanga",
+      title,
+      description: null,
+      coverUrl: buildImageProxyUrl(requestUrl, coverRaw, "inmanga"),
+      genres: [],
+      languages: ["es"],
+    });
+  }
+  return items;
+}
+
+async function inmangaConsult(
+  requestUrl: URL,
+  query: string,
+  skip: number,
+  take: number,
+): Promise<NormalizedSeriesSummary[]> {
+  const body = new URLSearchParams({
+    "filter[generes][]": "-1",
+    "filter[queryString]": query,
+    "filter[skip]": String(skip),
+    "filter[take]": String(take),
+    "filter[sortby]": "1",
+    "filter[broadcastStatus]": "0",
+    "filter[onlyFavorites]": "false",
+    d: "",
+  });
+  const resp = await upstreamInmanga("/manga/getMangasConsultResult", {
+    method: "POST",
+    headers: {
+      "X-Requested-With": "XMLHttpRequest",
+      "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+    },
+    body,
+  });
+  const html = await resp.text();
+  return parseInmangaConsultResults(html, requestUrl);
+}
+
+async function inmangaPopular(requestUrl: URL): Promise<{ items: NormalizedSeriesSummary[] }> {
+  const items = await inmangaConsult(requestUrl, "", 0, 16);
+  return { items };
+}
+
+async function inmangaSearch(
+  requestUrl: URL,
+  query: string,
+  page: number,
+): Promise<{ items: NormalizedSeriesSummary[]; hasNext: boolean }> {
+  const take = 20;
+  const skip = Math.max(0, (page - 1) * take);
+  const items = await inmangaConsult(requestUrl, query.trim(), skip, take);
+  return {
+    items,
+    hasNext: items.length >= take,
+  };
+}
+
+interface InmangaChapterDto {
+  Number?: number | null;
+  RegistrationDate?: string | null;
+  Identification?: string;
+  FriendlyChapterNumber?: string | null;
+  Description?: string | null;
+}
+
+async function inmangaSeriesDetail(
+  requestUrl: URL,
+  id: string,
+  order: "asc" | "desc",
+  page: number,
+): Promise<NormalizedSeriesDetail> {
+  const [html, chaptersResp] = await Promise.all([
+    upstreamInmanga(`/ver/manga/any/${id}`)
+      .then((r) => r.text())
+      .catch(() => ""),
+    upstreamInmanga(`/chapter/getall?mangaIdentification=${encodeURIComponent(id)}`),
+  ]);
+
+  const rawJson = (await chaptersResp.json()) as { data?: string | { result?: InmangaChapterDto[] } };
+  const inner =
+    typeof rawJson.data === "string"
+      ? (JSON.parse(rawJson.data) as { result?: InmangaChapterDto[] })
+      : rawJson.data ?? {};
+  const dtos = Array.isArray(inner.result) ? [...inner.result] : [];
+
+  dtos.sort((a, b) => {
+    const na = typeof a.Number === "number" && Number.isFinite(a.Number) ? a.Number : 0;
+    const nb = typeof b.Number === "number" && Number.isFinite(b.Number) ? b.Number : 0;
+    return order === "asc" ? na - nb : nb - na;
+  });
+
+  const offset = Math.max(0, (page - 1) * CHAPTERS_PER_PAGE);
+  const sliced = dtos.slice(offset, offset + CHAPTERS_PER_PAGE);
+  const chapters: NormalizedChapterItem[] = sliced
+    .filter((d) => typeof d.Identification === "string" && d.Identification.trim().length > 0)
+    .map((d) => {
+      const chNum =
+        d.FriendlyChapterNumber?.trim() ||
+        (typeof d.Number === "number" && Number.isFinite(d.Number) ? String(d.Number) : "?");
+      const chTitle = d.Description?.trim() || `Capítulo ${chNum}`;
+      const pubDate =
+        d.RegistrationDate && d.RegistrationDate.length >= 10 ? d.RegistrationDate.slice(0, 10) : null;
+      return {
+        id: d.Identification!.trim(),
+        title: chTitle,
+        chapterNumber: chNum,
+        volumeNumber: null,
+        language: "es",
+        scanlator: "InManga",
+        publicationDate: pubDate,
+      };
+    });
+
+  const ogTitle =
+    html.match(/<meta[^>]+property="og:title"[^>]+content="([^"]+)"/i)?.[1] ??
+    html.match(/<meta[^>]+content="([^"]+)"[^>]+property="og:title"/i)?.[1] ??
+    "";
+  const h1Title = plainText(html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ?? "");
+  const title = h1Title || plainText(ogTitle.replace(/\s*Manga Online\s*-\s*InManga/i, "")) || id;
+
+  const col3Block = html.match(/<div\b[^>]*class="[^"]*col-md-3[^"]*"[^>]*>([\s\S]*?)<\/div>\s*<div\b[^>]*class="[^"]*col-md-9/i)?.[1] ?? "";
+  const coverMatch =
+    col3Block.match(/<img\b[^>]*\bsrc="(https?:\/\/[^"]+)"/i)?.[1] ??
+    html.match(/<meta[^>]+property="og:image"[^>]+content="(https?:\/\/[^"]+)"/i)?.[1] ??
+    `${INMANGA_CDN_ORIGIN}/i/m/${id}/t/o/${id}.jpg`;
+  const coverRaw = upgradeHttpsUrl(coverMatch, INMANGA_ORIGIN) || `${INMANGA_CDN_ORIGIN}/i/m/${id}/t/o/${id}.jpg`;
+
+  const rawDesc =
+    html.match(/<div\b[^>]*class="[^"]*panel-body[^"]*"[^>]*>([\s\S]*?)<\/div>/i)?.[1] ?? "";
+  const description = rawDesc ? plainText(rawDesc) : null;
+
+  const statusSource = col3Block || html;
+  const status = statusSource.includes("Finalizado")
+    ? "completed"
+    : statusSource.includes("Pausa")
+      ? "hiatus"
+      : "ongoing";
+
+  return {
+    id,
+    provider: "inmanga",
+    title,
+    coverUrl: buildImageProxyUrl(requestUrl, coverRaw, "inmanga"),
+    description,
+    author: null,
+    artist: null,
+    status,
+    genres: [],
+    availableLanguages: ["es"],
+    activeLanguage: "es",
+    order,
+    page,
+    totalChapters: dtos.length,
+    hasNextPage: offset + chapters.length < dtos.length,
+    chapters,
+  };
+}
+
+function extractInputValueById(html: string, inputId: string): string | null {
+  const escaped = inputId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const p1 = new RegExp(`<input\\b[^>]*\\bid="${escaped}"[^>]*\\bvalue="([^"]*)"`, "i");
+  const p2 = new RegExp(`<input\\b[^>]*\\bvalue="([^"]*)"[^>]*\\bid="${escaped}"`, "i");
+  const val = html.match(p1)?.[1] ?? html.match(p2)?.[1];
+  return val?.trim() || null;
+}
+
+async function inmangaPages(
+  requestUrl: URL,
+  chapterId: string,
+  fallbackMangaId: string,
+): Promise<{ pages: string[] }> {
+  const html = await (
+    await upstreamInmanga(`/chapter/chapterIndexControls?identification=${encodeURIComponent(chapterId)}`)
+  ).text();
+
+  const resolvedMangaId = extractInputValueById(html, "MangaIdentification") || fallbackMangaId;
+  const resolvedChapterId = extractInputValueById(html, "ChapterIdentification") || chapterId;
+
+  const pageIds: string[] = [];
+  for (const match of html.matchAll(/<img\b[^>]*class="[^"]*\bImageContainer\b[^"]*"[^>]*>/gi)) {
+    const idAttr = match[0].match(/\bid="([^"]+)"/i)?.[1]?.trim();
+    if (idAttr) pageIds.push(idAttr);
+  }
+
+  if (pageIds.length === 0) {
+    const selectBlock =
+      html.match(/<select\b[^>]*(?:\bid="PageList"|\bclass="[^"]*\bPageListClass\b[^"]*")[^>]*>([\s\S]*?)<\/select>/i)?.[1] ??
+      "";
+    for (const opt of selectBlock.matchAll(/<option\b[^>]*\bvalue="([^"]+)"/gi)) {
+      const val = opt[1].trim();
+      if (val) pageIds.push(val);
+    }
+  }
+
+  if (pageIds.length === 0) {
+    throw new Error("InManga no devolvió páginas para este capítulo");
+  }
+
+  return {
+    pages: pageIds.map((pid) =>
+      buildImageProxyUrl(
+        requestUrl,
+        `${INMANGA_CDN_ORIGIN}/i/m/${resolvedMangaId}/c/${resolvedChapterId}/o/${pid}.jpg`,
+        "inmanga",
+      ),
+    ),
+  };
+}
+
+/* ========================= LeerCapítulo ========================= */
+
+async function upstreamLeerCapitulo(path: string): Promise<Response> {
+  const response = await fetchWithTimeout(LEERCAPITULO_ORIGIN + path, {
+    headers: {
+      "User-Agent": BROWSER_CHROME_UA,
+      Referer: `${LEERCAPITULO_ORIGIN}/`,
+      Accept: "*/*",
+      "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
+    },
+  });
+  if (!response.ok) throw new Error(`LeerCapítulo respondió ${response.status}`);
+  return response;
+}
+
+function cleanLeerCapituloSeriesId(raw: string): string {
+  return raw.trim().replace(/^\/+|\/+$/g, "").replace(/^manga\//i, "");
+}
+
+async function leerCapituloSearch(
+  requestUrl: URL,
+  query: string,
+  page: number,
+): Promise<{ items: NormalizedSeriesSummary[]; hasNext: boolean }> {
+  const resp = await upstreamLeerCapitulo(`/search/?q=${encodeURIComponent(query.trim())}`);
+  const rawItems = (await resp.json()) as Array<{
+    name?: string;
+    status?: string | null;
+    cover_uri?: string | null;
+    uri?: string;
+  }>;
+  const all: NormalizedSeriesSummary[] = (Array.isArray(rawItems) ? rawItems : []).flatMap((item) => {
+    const id = item.uri ? cleanLeerCapituloSeriesId(item.uri) : "";
+    if (!id || id.includes("..") || !LEERCAPITULO_SERIES_ID.test(id)) return [];
+    const coverRaw = item.cover_uri ? upgradeHttpsUrl(item.cover_uri, LEERCAPITULO_ORIGIN) : "";
+    return [
+      {
+        id,
+        provider: "leercapitulo",
+        title: plainText(item.name ?? "") || id,
+        description: null,
+        coverUrl: coverRaw ? buildImageProxyUrl(requestUrl, coverRaw, "leercapitulo") : "",
+        genres: [],
+        languages: ["es"],
+      },
+    ];
+  });
+
+  const limit = 20;
+  const offset = Math.max(0, (page - 1) * limit);
+  const items = all.slice(offset, offset + limit);
+  return {
+    items,
+    hasNext: offset + items.length < all.length,
+  };
+}
+
+async function leerCapituloPopular(requestUrl: URL): Promise<{ items: NormalizedSeriesSummary[] }> {
+  const html = await (await upstreamLeerCapitulo("/")).text();
+  const sections = Array.from(html.matchAll(/<section\b[^>]*class="[^"]*\blc-panel\b[^"]*"[^>]*>([\s\S]*?)<\/section>/gi));
+  const popularSection =
+    sections.find((m) => /<h2\b[^>]*>[\s\S]*?Populares[\s\S]*?<\/h2>/i.test(m[1]))?.[1] ?? html;
+
+  const items: NormalizedSeriesSummary[] = [];
+  const seen = new Set<string>();
+  const itemRegex =
+    /<a\b[^>]*class="[^"]*\blc-side-item\b[^"]*"[^>]*href="(\/manga\/[^"]+)"[^>]*>([\s\S]*?)<\/a>|<a\b[^>]*href="(\/manga\/[^"]+)"[^>]*class="[^"]*\blc-side-item\b[^"]*"[^>]*>([\s\S]*?)<\/a>/gi;
+
+  for (const match of popularSection.matchAll(itemRegex)) {
+    const href = match[1] ?? match[3] ?? "";
+    const body = match[2] ?? match[4] ?? "";
+    const id = cleanLeerCapituloSeriesId(href);
+    if (!id || id.includes("..") || seen.has(id)) continue;
+    seen.add(id);
+
+    const coverSrc =
+      body.match(/<img\b[^>]*\b(?:src|data-src)="([^"]+)"/i)?.[1] ?? "";
+    const coverRaw = coverSrc ? upgradeHttpsUrl(coverSrc, LEERCAPITULO_ORIGIN) : "";
+    const name =
+      plainText(body.match(/<span\b[^>]*class="[^"]*\blc-side-name\b[^"]*"[^>]*>([\s\S]*?)<\/span>/i)?.[1] ?? "") ||
+      plainText(body.match(/alt="(?:Portada de\s*)?([^"]+)"/i)?.[1] ?? "") ||
+      id;
+
+    items.push({
+      id,
+      provider: "leercapitulo",
+      title: name,
+      description: null,
+      coverUrl: coverRaw ? buildImageProxyUrl(requestUrl, coverRaw, "leercapitulo") : "",
+      genres: [],
+      languages: ["es"],
+    });
+    if (items.length >= 16) break;
+  }
+
+  return { items };
+}
+
+async function leerCapituloSeriesDetail(
+  requestUrl: URL,
+  rawId: string,
+  order: "asc" | "desc",
+  page: number,
+): Promise<NormalizedSeriesDetail> {
+  const cleanId = cleanLeerCapituloSeriesId(rawId);
+  const html = await (await upstreamLeerCapitulo(`/manga/${cleanId}/`)).text();
+
+  // Strictly scope title & cover to article.lc-panel so sidebar Populares cover is never picked
+  const articleBlock =
+    html.match(/<article\b[^>]*class="[^"]*\blc-panel\b[^"]*"[^>]*>([\s\S]*?)<\/article>/i)?.[1] ?? "";
+  const coverContainer =
+    (articleBlock || html).match(/<div\b[^>]*class="[^"]*\blc-cover-lg\b[^"]*"[^>]*>([\s\S]*?)<\/div>/i)?.[1] ??
+    articleBlock;
+
+  const title =
+    plainText((articleBlock || html).match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ?? "") ||
+    cleanId.split("/").pop()?.replace(/-/g, " ") ||
+    cleanId;
+
+  const coverSrc =
+    coverContainer.match(/<img\b[^>]*\b(?:src|data-src)="([^"]+)"/i)?.[1] ??
+    html.match(/<meta[^>]+(?:property|name)="og:image"[^>]+content="([^"]+)"/i)?.[1] ??
+    html.match(/<meta[^>]+content="([^"]+)"[^>]+(?:property|name)="og:image"/i)?.[1] ??
+    "";
+  const coverRaw = coverSrc ? upgradeHttpsUrl(coverSrc, LEERCAPITULO_ORIGIN) : "";
+
+  const sinopsisSection =
+    html.match(/<section\b[^>]*id="sinopsis"[^>]*>([\s\S]*?)<\/section>/i)?.[1] ?? "";
+  const sinopsisParagraph = plainText(sinopsisSection.match(/<p\b[^>]*>([\s\S]*?)<\/p>/i)?.[1] ?? "");
+  const metaDesc =
+    html.match(/<meta[^>]+(?:property|name)="(?:og:)?description"[^>]+content="([^"]+)"/i)?.[1] ?? "";
+  const description =
+    sinopsisParagraph && !sinopsisParagraph.toLowerCase().includes("no tiene sinopsis")
+      ? sinopsisParagraph
+      : plainText(metaDesc) || null;
+
+  const factsBlock = html.match(/<ul\b[^>]*class="[^"]*\blc-facts\b[^"]*"[^>]*>([\s\S]*?)<\/ul>/i)?.[1] ?? "";
+  let author: string | null = null;
+  let artist: string | null = null;
+  let statusText = "";
+  for (const liMatch of factsBlock.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)) {
+    const liBody = liMatch[1];
+    const keyLabel = plainText(liBody.match(/<span\b[^>]*class="[^"]*\bk\b[^"]*"[^>]*>([\s\S]*?)<\/span>/i)?.[1] ?? "").toLowerCase();
+    const fullText = plainText(liBody);
+    if (keyLabel.includes("estado")) {
+      statusText = fullText;
+    } else if (keyLabel.includes("autor")) {
+      const val = fullText.replace(/^Autor\s*/i, "").trim();
+      if (val) author = val;
+    } else if (keyLabel.includes("dibujo") || keyLabel.includes("artista")) {
+      const val = fullText.replace(/^(?:Dibujo|Artista)\s*/i, "").trim();
+      if (val) artist = val;
+    }
+  }
+
+  const lowerStatus = (statusText || html).toLowerCase();
+  const status =
+    lowerStatus.includes("finalizado") || lowerStatus.includes("completed")
+      ? "completed"
+      : lowerStatus.includes("pausa") || lowerStatus.includes("hiatus") || lowerStatus.includes("paused")
+        ? "hiatus"
+        : lowerStatus.includes("cancel")
+          ? "cancelled"
+          : "ongoing";
+
+  const genres = Array.from(
+    new Set(
+      Array.from(
+        (articleBlock || html).matchAll(
+          /<a\b[^>]*class="[^"]*\bbadge\b[^"]*"[^>]*href="[^"]*(?:genre=|theme=)[^"]*"[^>]*>([\s\S]*?)<\/a>|<a\b[^>]*href="[^"]*(?:genre=|theme=)[^"]*"[^>]*class="[^"]*\bbadge\b[^"]*"[^>]*>([\s\S]*?)<\/a>/gi,
+        ),
+      )
+        .map((m) => plainText(m[1] ?? m[2] ?? ""))
+        .filter(Boolean),
+    ),
+  );
+
+  const parsedChapters: Array<NormalizedChapterItem & { numericOrder: number }> = [];
+  const seenChapters = new Set<string>();
+  const rowRegex =
+    /<a\b([^>]*)class="[^"]*\blc-chapter-row\b[^"]*"([^>]*)>([\s\S]*?)<\/a>/gi;
+
+  for (const row of html.matchAll(rowRegex)) {
+    const attrs = `${row[1]} ${row[2]}`;
+    const href = attrs.match(/\bhref="(\/leer\/[^"]+)"/i)?.[1]?.trim();
+    if (!href || seenChapters.has(href)) continue;
+    seenChapters.add(href);
+
+    const body = row[3];
+    const chTitle =
+      plainText(body.match(/<span\b[^>]*class="[^"]*\bn\b[^"]*"[^>]*>([\s\S]*?)<\/span>/i)?.[1] ?? "") ||
+      "Capítulo";
+    const rawDate =
+      plainText(body.match(/<span\b[^>]*class="[^"]*\bd\b[^"]*"[^>]*>([\s\S]*?)<\/span>/i)?.[1] ?? "");
+    const pubDate = rawDate.match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? null;
+    const numMatch = chTitle.match(/\d+(?:\.\d+)?/) ?? href.match(/\/(\d+(?:\.\d+)?)(?:\/|$)/);
+    const numVal = numMatch ? Number.parseFloat(numMatch[0]) : 0;
+    const chNum = Number.isFinite(numVal) ? String(numVal) : "0";
+
+    parsedChapters.push({
+      id: href,
+      title: chTitle,
+      chapterNumber: chNum,
+      volumeNumber: null,
+      language: "es",
+      scanlator: "LeerCapítulo",
+      publicationDate: pubDate,
+      numericOrder: Number.isFinite(numVal) ? numVal : 0,
+    });
+  }
+
+  parsedChapters.sort((a, b) =>
+    order === "asc" ? a.numericOrder - b.numericOrder : b.numericOrder - a.numericOrder,
+  );
+
+  const offset = Math.max(0, (page - 1) * CHAPTERS_PER_PAGE);
+  const sliced = parsedChapters.slice(offset, offset + CHAPTERS_PER_PAGE).map(({ numericOrder: _, ...ch }) => ch);
+
+  return {
+    id: cleanId,
+    provider: "leercapitulo",
+    title,
+    coverUrl: coverRaw ? buildImageProxyUrl(requestUrl, coverRaw, "leercapitulo") : null,
+    description,
+    author,
+    artist,
+    status,
+    genres,
+    availableLanguages: ["es"],
+    activeLanguage: "es",
+    order,
+    page,
+    totalChapters: parsedChapters.length,
+    hasNextPage: offset + sliced.length < parsedChapters.length,
+    chapters: sliced,
+  };
+}
+
+async function leerCapituloPages(requestUrl: URL, chapterId: string): Promise<{ pages: string[] }> {
+  const path = chapterId.startsWith("/") ? chapterId : `/${chapterId}`;
+  const html = await (await upstreamLeerCapitulo(path)).text();
+  const scope =
+    html.match(/<div\b[^>]*id="imagesContainer"[^>]*>([\s\S]*?)<\/div>/i)?.[1] ?? html;
+
+  const pages: string[] = [];
+  for (const match of scope.matchAll(/<img\b[^>]*\bdata-src="([^"]+)"[^>]*>/gi)) {
+    const resolved = upgradeHttpsUrl(match[1], LEERCAPITULO_ORIGIN);
+    if (resolved) pages.push(buildImageProxyUrl(requestUrl, resolved, "leercapitulo"));
+  }
+  if (pages.length === 0) {
+    throw new Error("LeerCapítulo no devolvió páginas para este capítulo");
+  }
+  return { pages };
+}
+
+/* =========================== MangaPill =========================== */
+
+async function upstreamMangaPill(path: string): Promise<Response> {
+  const response = await fetchWithTimeout(MANGAPILL_ORIGIN + path, {
+    headers: {
+      "User-Agent": BROWSER_CHROME_UA,
+      Referer: `${MANGAPILL_ORIGIN}/`,
+      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "Accept-Language": "en-US,en;q=0.9",
+    },
+  });
+  if (!response.ok) throw new Error(`MangaPill respondió ${response.status}`);
+  return response;
+}
+
+async function mangaPillSearch(
+  requestUrl: URL,
+  query: string,
+  page: number,
+): Promise<{ items: NormalizedSeriesSummary[]; hasNext: boolean }> {
+  const html = await (
+    await upstreamMangaPill(`/search?q=${encodeURIComponent(query.trim())}&page=${page}`)
+  ).text();
+
+  const items: NormalizedSeriesSummary[] = [];
+  const seen = new Set<string>();
+  const chunks = html.split(/(?=<a\b[^>]*href="\/manga\/\d+\/[^"]+")/i).slice(1);
+
+  for (const chunk of chunks) {
+    const hrefMatch = chunk.match(/^<a\b[^>]*href="(\/manga\/\d+\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+    if (!hrefMatch) continue;
+    const id = hrefMatch[1].replace(/^\/+/, "");
+    if (seen.has(id)) continue;
+
+    const coverRaw =
+      chunk.match(/<img\b[^>]*\b(?:data-src|src)="(https?:\/\/[^"]+)"/i)?.[1] ?? "";
+    const cardWindow = chunk.slice(0, 1400);
+    const titleBlock = cardWindow.match(
+      /<a\b[^>]*href="\/manga\/\d+\/[^"]+"[^>]*class="[^"]*\bmb-2\b[^"]*"[^>]*>([\s\S]*?)<\/a>/i,
+    )?.[1];
+    const title =
+      plainText(titleBlock?.match(/<div\b[^>]*>([\s\S]*?)<\/div>/i)?.[1] ?? "") ||
+      plainText(hrefMatch[2].match(/<div\b[^>]*>([\s\S]*?)<\/div>/i)?.[1] ?? "") ||
+      id.split("/").pop()?.replace(/-/g, " ") ||
+      id;
+
+    if (!coverRaw && !titleBlock) continue;
+    seen.add(id);
+
+    const safeCover = coverRaw ? upgradeHttpsUrl(coverRaw, MANGAPILL_ORIGIN) : "";
+    items.push({
+      id,
+      provider: "mangapill",
+      title,
+      description: null,
+      coverUrl: safeCover ? buildImageProxyUrl(requestUrl, safeCover, "mangapill") : "",
+      genres: [],
+      languages: ["en"],
+    });
+  }
+
+  const hasNext = /<a\b[^>]*class="[^"]*\bbtn\b[^"]*"[^>]*>\s*Next\s*<\/a>/i.test(html);
+  return { items, hasNext };
+}
+
+async function mangaPillPopular(requestUrl: URL): Promise<{ items: NormalizedSeriesSummary[] }> {
+  const html = await (await upstreamMangaPill("/")).text();
+  const items: NormalizedSeriesSummary[] = [];
+  const seen = new Set<string>();
+
+  const featuredStart = html.indexOf('class="featured-grid"');
+  const featuredSection = featuredStart >= 0 ? html.slice(featuredStart, featuredStart + 25000) : html;
+  for (const card of featuredSection.split(/<div\s+class="rounded">/i).slice(1)) {
+    const idMatch = card.match(/href="(\/manga\/\d+\/[^"]+)"/i);
+    if (!idMatch) continue;
+    const id = idMatch[1].replace(/^\/+/, "");
+    if (seen.has(id)) continue;
+
+    const coverRaw = card.match(/<img\b[^>]*\b(?:data-src|src)="(https?:\/\/[^"]+)"/i)?.[1] ?? "";
+    const titleHtml = card.match(/href="\/manga\/\d+\/[^"]+"[^>]*>([\s\S]*?)<\/a>/i)?.[1] ?? "";
+    const title = plainText(titleHtml) || id;
+    seen.add(id);
+
+    const safeCover = coverRaw ? upgradeHttpsUrl(coverRaw, MANGAPILL_ORIGIN) : "";
+    items.push({
+      id,
+      provider: "mangapill",
+      title,
+      description: null,
+      coverUrl: safeCover ? buildImageProxyUrl(requestUrl, safeCover, "mangapill") : "",
+      genres: [],
+      languages: ["en"],
+    });
+    if (items.length >= 16) break;
+  }
+
+  return { items };
+}
+
+async function mangaPillSeriesDetail(
+  requestUrl: URL,
+  rawId: string,
+  order: "asc" | "desc",
+  page: number,
+): Promise<NormalizedSeriesDetail> {
+  const cleanId = rawId.replace(/^\/+|\/+$/g, "");
+  const html = await (await upstreamMangaPill(`/${cleanId}`)).text();
+
+  const title =
+    plainText(html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ?? "") ||
+    cleanId.split("/").pop()?.replace(/-/g, " ") ||
+    cleanId;
+
+  const mainFlex = html.match(/<div\b[^>]*class="[^"]*sm:flex-row[^"]*"[^>]*>([\s\S]*?)<div\b[^>]*class="[^"]*border border-border/i)?.[1] ?? html;
+  const coverSrc =
+    mainFlex.match(/<img\b[^>]*\b(?:data-src|src)="(https?:\/\/[^"]+)"/i)?.[1] ??
+    html.match(/<meta[^>]+property="og:image"[^>]+content="(https?:\/\/[^"]+)"/i)?.[1] ??
+    "";
+  const coverRaw = coverSrc ? upgradeHttpsUrl(coverSrc, MANGAPILL_ORIGIN) : "";
+
+  const descHtml =
+    mainFlex.match(/<p\b[^>]*class="[^"]*\btext-sm\b[^"]*"[^>]*>([\s\S]*?)<\/p>/i)?.[1] ?? "";
+  const description = descHtml
+    ? plainText(descHtml.replace(/<br\s*\/?>/gi, "\n"))
+    : plainText(html.match(/<meta[^>]+name="description"[^>]+content="([^"]+)"/i)?.[1] ?? "") || null;
+
+  const rawStatus = plainText(
+    mainFlex.match(/<label\b[^>]*>\s*Status\s*<\/label>\s*<div[^>]*>([\s\S]*?)<\/div>/i)?.[1] ?? "",
+  ).toLowerCase();
+  const status =
+    rawStatus === "finished"
+      ? "completed"
+      : rawStatus === "on hiatus"
+        ? "hiatus"
+        : rawStatus === "discontinued"
+          ? "cancelled"
+          : "ongoing";
+
+  const genres = Array.from(
+    new Set(
+      Array.from(mainFlex.matchAll(/<a\b[^>]*href="\/search\?genre=[^"]*"[^>]*>([\s\S]*?)<\/a>/gi))
+        .map((m) => plainText(m[1]))
+        .filter(Boolean),
+    ),
+  );
+
+  const chaptersSection = html.match(/<div\b[^>]*id="chapters"[^>]*>([\s\S]*?)<\/div>\s*<\/div>/i)?.[1] ?? html;
+  const parsedChapters: Array<NormalizedChapterItem & { numericOrder: number }> = [];
+  const seenChapters = new Set<string>();
+  for (const chMatch of chaptersSection.matchAll(/<a\b[^>]*href="(\/chapters\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)) {
+    const chId = chMatch[1].replace(/^\/+/, "");
+    if (!chId || seenChapters.has(chId)) continue;
+    seenChapters.add(chId);
+
+    const chText = plainText(chMatch[2]);
+    const numMatch = chText.match(/\d+(?:\.\d+)?/);
+    const numStr = numMatch?.[0] ?? "?";
+    const numVal = numMatch ? Number.parseFloat(numMatch[0]) : 0;
+
+    parsedChapters.push({
+      id: chId,
+      title: chText || `Chapter ${numStr}`,
+      chapterNumber: numStr,
+      volumeNumber: null,
+      language: "en",
+      scanlator: "MangaPill",
+      publicationDate: null,
+      numericOrder: Number.isFinite(numVal) ? numVal : 0,
+    });
+  }
+
+  parsedChapters.sort((a, b) =>
+    order === "asc" ? a.numericOrder - b.numericOrder : b.numericOrder - a.numericOrder,
+  );
+
+  const offset = Math.max(0, (page - 1) * CHAPTERS_PER_PAGE);
+  const sliced = parsedChapters.slice(offset, offset + CHAPTERS_PER_PAGE).map(({ numericOrder: _, ...ch }) => ch);
+
+  return {
+    id: cleanId,
+    provider: "mangapill",
+    title,
+    coverUrl: coverRaw ? buildImageProxyUrl(requestUrl, coverRaw, "mangapill") : null,
+    description,
+    author: null,
+    artist: null,
+    status,
+    genres,
+    availableLanguages: ["en"],
+    activeLanguage: "en",
+    order,
+    page,
+    totalChapters: parsedChapters.length,
+    hasNextPage: offset + sliced.length < parsedChapters.length,
+    chapters: sliced,
+  };
+}
+
+async function mangaPillPages(requestUrl: URL, chapterId: string): Promise<{ pages: string[] }> {
+  const cleanId = chapterId.replace(/^\/+|\/+$/g, "");
+  const html = await (await upstreamMangaPill(`/${cleanId}`)).text();
+  const pages: string[] = [];
+  for (const match of html.matchAll(/<img\b[^>]*class="[^"]*\bjs-page\b[^"]*"[^>]*>/gi)) {
+    const src =
+      match[0].match(/\bdata-src="(https?:\/\/[^"]+)"/i)?.[1] ??
+      match[0].match(/\bsrc="(https?:\/\/[^"]+)"/i)?.[1];
+    if (src) {
+      const safe = upgradeHttpsUrl(src, MANGAPILL_ORIGIN);
+      if (safe) pages.push(buildImageProxyUrl(requestUrl, safe, "mangapill"));
+    }
+  }
+  if (pages.length === 0) {
+    throw new Error("MangaPill no devolvió páginas para este capítulo");
+  }
+  return { pages };
+}
+
+/* ============================= Comizy ============================= */
+
+async function upstreamComizyApi(path: string): Promise<Response> {
+  const response = await fetchWithTimeout(COMIZY_API + path, {
+    headers: {
+      "User-Agent": BROWSER_CHROME_UA,
+      Referer: `${COMIZY_ORIGIN}/`,
+      Accept: "application/json, */*",
+      "Accept-Language": "en-US,en;q=0.9",
+    },
+  });
+  if (!response.ok) throw new Error(`Comizy respondió ${response.status}`);
+  return response;
+}
+
+async function upstreamComizyWeb(path: string): Promise<Response> {
+  const response = await fetchWithTimeout(COMIZY_ORIGIN + path, {
+    headers: {
+      "User-Agent": BROWSER_CHROME_UA,
+      Referer: `${COMIZY_ORIGIN}/`,
+      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "Accept-Language": "en-US,en;q=0.9",
+    },
+  });
+  if (!response.ok) throw new Error(`Comizy respondió ${response.status}`);
+  return response;
+}
+
+interface ComizyTitleItemDto {
+  id: string;
+  name: string;
+  slug?: string | null;
+  cover?: string | null;
+  summary?: string | null;
+  status?: string | null;
+  genres?: Array<{ name: string; slug?: string | null }>;
+  authors?: Array<{ name: string }>;
+  artists?: Array<{ name: string }>;
+}
+
+interface ComizyChapterDto {
+  id: string;
+  name: string;
+  slug?: string | null;
+  number?: unknown;
+  updated_at?: string | null;
+  created_at?: string | null;
+}
+
+function parseComizyChapterNumber(
+  name: string,
+  slug?: string | null,
+  numberVal?: unknown,
+): { num: number; str: string } {
+  const nameMatch = name.match(/chapter\s*([\d.]+)/i);
+  if (nameMatch) {
+    const n = Number.parseFloat(nameMatch[1]);
+    if (Number.isFinite(n)) {
+      return { num: n, str: Number.isInteger(n) ? n.toFixed(0) : String(n) };
+    }
+  }
+  if (slug) {
+    const slugMatch = slug.match(/chapter-(\d+(?:\.\d+)?)/i);
+    if (slugMatch) {
+      const n = Number.parseFloat(slugMatch[1]);
+      if (Number.isFinite(n)) {
+        return { num: n, str: Number.isInteger(n) ? n.toFixed(0) : String(n) };
+      }
+    }
+    const slugSubMatch = slug.match(/chapter-(\d+)-(\d+)/i);
+    if (slugSubMatch) {
+      const combined = `${slugSubMatch[1]}.${slugSubMatch[2]}`;
+      const n = Number.parseFloat(combined);
+      if (Number.isFinite(n)) return { num: n, str: combined };
+    }
+  }
+  if (typeof numberVal === "number" && Number.isFinite(numberVal)) {
+    return { num: numberVal, str: Number.isInteger(numberVal) ? numberVal.toFixed(0) : String(numberVal) };
+  }
+  return { num: 0, str: "0" };
+}
+
+function mapComizySummary(item: ComizyTitleItemDto, requestUrl: URL): NormalizedSeriesSummary {
+  const coverRaw = item.cover ? upgradeHttpsUrl(item.cover, COMIZY_ORIGIN) : "";
+  return {
+    id: item.id,
+    provider: "comizy",
+    title: plainText(item.name) || item.id,
+    description: item.summary ? plainText(item.summary) : null,
+    coverUrl: coverRaw ? buildImageProxyUrl(requestUrl, coverRaw, "comizy") : "",
+    genres: (item.genres ?? []).map((g) => g.name.trim()).filter(Boolean),
+    languages: ["en"],
+  };
+}
+
+async function resolveComizyMangaId(idOrSlug: string): Promise<string> {
+  const clean = idOrSlug.trim().replace(/^\/+|\/+$/g, "");
+  const slug = clean.split("/").pop() || clean;
+  if (/^[a-z0-9]{8}$/i.test(slug)) return slug;
+
+  try {
+    const html = await (await upstreamComizyWeb(`/${encodeURIComponent(slug)}`)).text();
+    const nextData = html.match(/<script\b[^>]*id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/i)?.[1];
+    if (nextData) {
+      const parsed = JSON.parse(nextData) as {
+        props?: { pageProps?: { initialManga?: { id?: string } } };
+      };
+      const resolved = parsed.props?.pageProps?.initialManga?.id?.trim();
+      if (resolved) return resolved;
+    }
+  } catch {
+    // Fallback to raw slug
+  }
+  return slug;
+}
+
+async function comizySearch(
+  requestUrl: URL,
+  query: string,
+  page: number,
+): Promise<{ items: NormalizedSeriesSummary[]; hasNext: boolean }> {
+  const limit = 20;
+  const resp = await upstreamComizyApi(
+    `/titles/search?q=${encodeURIComponent(query.trim())}&page=${page}&limit=${limit}`,
+  );
+  const payload = (await resp.json()) as {
+    data?: {
+      items?: ComizyTitleItemDto[];
+      pagination?: { has_next?: boolean };
+    };
+  };
+  const items = (payload.data?.items ?? []).map((item) => mapComizySummary(item, requestUrl));
+  return {
+    items,
+    hasNext: Boolean(payload.data?.pagination?.has_next) && items.length > 0,
+  };
+}
+
+async function comizyPopular(requestUrl: URL): Promise<{ items: NormalizedSeriesSummary[] }> {
+  const resp = await upstreamComizyApi("/titles/home");
+  const payload = (await resp.json()) as {
+    data?: {
+      popular?: ComizyTitleItemDto[];
+      trending?: ComizyTitleItemDto[];
+      latest?: { items?: ComizyTitleItemDto[] };
+    };
+  };
+  const list =
+    payload.data?.popular?.length
+      ? payload.data.popular
+      : payload.data?.trending?.length
+        ? payload.data.trending
+        : payload.data?.latest?.items ?? [];
+  return {
+    items: list.slice(0, 16).map((item) => mapComizySummary(item, requestUrl)),
+  };
+}
+
+async function comizySeriesDetail(
+  requestUrl: URL,
+  rawId: string,
+  order: "asc" | "desc",
+  page: number,
+): Promise<NormalizedSeriesDetail> {
+  const resolvedId = await resolveComizyMangaId(rawId);
+  const [titleResp, chaptersResp] = await Promise.all([
+    upstreamComizyApi(`/titles/${encodeURIComponent(resolvedId)}`),
+    upstreamComizyApi(`/titles/${encodeURIComponent(resolvedId)}/chapters`),
+  ]);
+
+  const titleJson = (await titleResp.json()) as { data?: { title?: ComizyTitleItemDto } };
+  const details = titleJson.data?.title;
+  if (!details) throw new Error("Comizy no devolvió detalles para esta serie");
+
+  const chaptersJson = (await chaptersResp.json()) as { data?: { chapters?: ComizyChapterDto[] } };
+  const rawChapters = [...(chaptersJson.data?.chapters ?? [])];
+
+  rawChapters.sort((a, b) => {
+    const na = parseComizyChapterNumber(a.name, a.slug, a.number).num;
+    const nb = parseComizyChapterNumber(b.name, b.slug, b.number).num;
+    return order === "asc" ? na - nb : nb - na;
+  });
+
+  const offset = Math.max(0, (page - 1) * CHAPTERS_PER_PAGE);
+  const sliced = rawChapters.slice(offset, offset + CHAPTERS_PER_PAGE);
+  const chapters: NormalizedChapterItem[] = sliced.map((ch) => {
+    const { str } = parseComizyChapterNumber(ch.name, ch.slug, ch.number);
+    const rawDate = ch.updated_at || ch.created_at || "";
+    return {
+      id: `${resolvedId}|${ch.id}`,
+      title: plainText(ch.name) || `Chapter ${str}`,
+      chapterNumber: str,
+      volumeNumber: null,
+      language: "en",
+      scanlator: "Comizy",
+      publicationDate: rawDate ? rawDate.split("T")[0] || null : null,
+    };
+  });
+
+  const lowerStatus = (details.status ?? "ongoing").toLowerCase();
+  const status =
+    lowerStatus === "completed"
+      ? "completed"
+      : lowerStatus === "hiatus"
+        ? "hiatus"
+        : lowerStatus === "cancelled"
+          ? "cancelled"
+          : "ongoing";
+
+  const coverRaw = details.cover ? upgradeHttpsUrl(details.cover, COMIZY_ORIGIN) : "";
+
+  return {
+    id: details.id || resolvedId,
+    provider: "comizy",
+    title: plainText(details.name) || resolvedId,
+    coverUrl: coverRaw ? buildImageProxyUrl(requestUrl, coverRaw, "comizy") : null,
+    description: details.summary ? plainText(details.summary) : null,
+    author: details.authors?.[0]?.name?.trim() || null,
+    artist: details.artists?.[0]?.name?.trim() || null,
+    status,
+    genres: (details.genres ?? []).map((g) => g.name.trim()).filter(Boolean),
+    availableLanguages: ["en"],
+    activeLanguage: "en",
+    order,
+    page,
+    totalChapters: rawChapters.length,
+    hasNextPage: offset + chapters.length < rawChapters.length,
+    chapters,
+  };
+}
+
+async function comizyPages(
+  requestUrl: URL,
+  mangaId: string,
+  rawChapterId: string,
+): Promise<{ pages: string[] }> {
+  const [partManga, actualChapter] = rawChapterId.includes("|")
+    ? rawChapterId.split("|", 2)
+    : [mangaId, rawChapterId];
+  const resolvedMangaId = await resolveComizyMangaId(partManga || mangaId);
+  if (!COMIZY_SERIES_ID.test(resolvedMangaId) || !COMIZY_CHAPTER_ID.test(actualChapter)) {
+    throw new Error("Identificador de capítulo de Comizy inválido");
+  }
+
+  const resp = await upstreamComizyApi(
+    `/titles/${encodeURIComponent(resolvedMangaId)}/chapters/${encodeURIComponent(actualChapter)}/images`,
+  );
+  const payload = (await resp.json()) as { data?: { images?: string[] } };
+  const images = (payload.data?.images ?? [])
+    .map((img) => upgradeHttpsUrl(img, COMIZY_ORIGIN))
+    .filter(Boolean);
+
+  if (images.length === 0) {
+    throw new Error("Comizy no devolvió páginas para este capítulo");
+  }
+  return {
+    pages: images.map((imgUrl) => buildImageProxyUrl(requestUrl, imgUrl, "comizy")),
+  };
+}
+
+function resolveImageUpstreamHeaders(
+  hostname: string,
+  providerHint?: string | null,
+): { referer: string; ua: string } {
+  const lower = hostname.toLowerCase();
+  const hint = (providerHint ?? "").trim().toLowerCase();
+
+  if (lower === "uploads.mangadex.org" || hint === "mangadex") {
+    return { referer: "https://mangadex.org/", ua: USER_AGENT };
+  }
+  if (isWeebCentralHost(lower) || hint === "weebcentral") {
+    return { referer: `${WEEBCENTRAL_ORIGIN}/`, ua: WEEBCENTRAL_USER_AGENT };
+  }
+  if (lower === "inmanga.com" || lower.endsWith(".inmanga.com") || lower.endsWith(".intomanga.com") || hint === "inmanga") {
+    return { referer: `${INMANGA_ORIGIN}/`, ua: BROWSER_CHROME_UA };
+  }
+  if (
+    lower === "leercapitulo.co" ||
+    lower.endsWith(".leercapitulo.co") ||
+    lower === "t34798ndc.com" ||
+    lower.endsWith(".t34798ndc.com") ||
+    hint === "leercapitulo"
+  ) {
+    return { referer: `${LEERCAPITULO_ORIGIN}/`, ua: BROWSER_CHROME_UA };
+  }
+  if (
+    lower === "mangapill.com" ||
+    lower.endsWith(".mangapill.com") ||
+    lower === "readdetectiveconan.com" ||
+    lower.endsWith(".readdetectiveconan.com") ||
+    hint === "mangapill"
+  ) {
+    return { referer: `${MANGAPILL_ORIGIN}/`, ua: BROWSER_CHROME_UA };
+  }
+  if (
+    lower === "comizy.io" ||
+    lower.endsWith(".comizy.io") ||
+    lower === "cmzcdn.org" ||
+    lower.endsWith(".cmzcdn.org") ||
+    hint === "comizy"
+  ) {
+    return { referer: `${COMIZY_ORIGIN}/`, ua: BROWSER_CHROME_UA };
+  }
+  return { referer: `${MANGAONI_ORIGIN}/`, ua: USER_AGENT };
+}
+
+async function proxyImage(rawUrl: string, providerHint?: string | null): Promise<Response> {
   let target: URL;
   try {
     target = new URL(rawUrl);
@@ -939,13 +2023,7 @@ async function proxyImage(rawUrl: string): Promise<Response> {
     return jsonResponse({ error: "Origen de imagen no permitido" }, 403);
   }
 
-  const referer =
-    target.hostname.toLowerCase() === "uploads.mangadex.org"
-      ? "https://mangadex.org/"
-      : isWeebCentralHost(target.hostname)
-        ? `${WEEBCENTRAL_ORIGIN}/`
-        : `${MANGAONI_ORIGIN}/`;
-  const ua = isWeebCentralHost(target.hostname) ? WEEBCENTRAL_USER_AGENT : USER_AGENT;
+  const { referer, ua } = resolveImageUpstreamHeaders(target.hostname, providerHint);
 
   const resp = await fetchWithTimeout(
     target.href,
@@ -1004,12 +2082,28 @@ export async function mangoraWorkerFetch(request: Request): Promise<Response> {
   try {
     if (v1Route) {
       if (v1Route === "/v1/providers") {
-        return jsonResponse({ version: 1, providers: ["mangaoni", "mangadex", "weebcentral"] }, 200, 300);
+        return jsonResponse(
+          {
+            version: 1,
+            providers: [
+              "mangaoni",
+              "inmanga",
+              "leercapitulo",
+              "mangadex",
+              "weebcentral",
+              "mangapill",
+              "comizy",
+            ],
+          },
+          200,
+          300,
+        );
       }
 
       if (v1Route === "/v1/image") {
         const imageUrl = url.searchParams.get("url") ?? "";
-        return withEdgeCache(request, () => proxyImage(imageUrl));
+        const providerHint = url.searchParams.get("provider");
+        return withEdgeCache(request, () => proxyImage(imageUrl, providerHint));
       }
 
       const provider = (url.searchParams.get("provider") ?? "mangaoni").trim().toLowerCase();
@@ -1038,6 +2132,18 @@ export async function mangoraWorkerFetch(request: Request): Promise<Response> {
           }
           if (provider === "weebcentral") {
             return jsonResponse(await weebCentralPopular(url), 200, 300);
+          }
+          if (provider === "inmanga") {
+            return jsonResponse(await inmangaPopular(url), 200, 300);
+          }
+          if (provider === "leercapitulo") {
+            return jsonResponse(await leerCapituloPopular(url), 200, 300);
+          }
+          if (provider === "mangapill") {
+            return jsonResponse(await mangaPillPopular(url), 200, 300);
+          }
+          if (provider === "comizy") {
+            return jsonResponse(await comizyPopular(url), 200, 300);
           }
           if (provider === "mangaoni") {
             const updates = await mangaOniUpdates();
@@ -1072,16 +2178,40 @@ export async function mangoraWorkerFetch(request: Request): Promise<Response> {
         if ((!query && tags.length === 0) || query.length > 120) {
           return jsonResponse({ error: "Consulta inválida" }, 400);
         }
-        if (provider === "weebcentral" && tags.length === 0) {
+        if (provider === "mangadex" || tags.length > 0) {
+          return withEdgeCache(
+            request,
+            async () => jsonResponse(await mangaDexSearch(url, query, page, tags, lang), 200, 120),
+          );
+        }
+        if (provider === "weebcentral") {
           return withEdgeCache(
             request,
             async () => jsonResponse(await weebCentralSearch(url, query, page), 200, 120),
           );
         }
-        if (provider === "mangadex" || tags.length > 0) {
+        if (provider === "inmanga") {
           return withEdgeCache(
             request,
-            async () => jsonResponse(await mangaDexSearch(url, query, page, tags, lang), 200, 120),
+            async () => jsonResponse(await inmangaSearch(url, query, page), 200, 120),
+          );
+        }
+        if (provider === "leercapitulo") {
+          return withEdgeCache(
+            request,
+            async () => jsonResponse(await leerCapituloSearch(url, query, page), 200, 120),
+          );
+        }
+        if (provider === "mangapill") {
+          return withEdgeCache(
+            request,
+            async () => jsonResponse(await mangaPillSearch(url, query, page), 200, 120),
+          );
+        }
+        if (provider === "comizy") {
+          return withEdgeCache(
+            request,
+            async () => jsonResponse(await comizySearch(url, query, page), 200, 120),
           );
         }
         if (provider === "mangaoni") {
@@ -1117,6 +2247,34 @@ export async function mangoraWorkerFetch(request: Request): Promise<Response> {
           return withEdgeCache(
             request,
             async () => jsonResponse(await mangaDexSeriesDetail(url, id, lang, order, page), 200, 120),
+          );
+        }
+
+        if (provider === "inmanga" && INMANGA_UUID.test(id)) {
+          return withEdgeCache(
+            request,
+            async () => jsonResponse(await inmangaSeriesDetail(url, id, order, page), 200, 120),
+          );
+        }
+
+        if (provider === "leercapitulo" && !id.includes("..") && LEERCAPITULO_SERIES_ID.test(id)) {
+          return withEdgeCache(
+            request,
+            async () => jsonResponse(await leerCapituloSeriesDetail(url, id, order, page), 200, 120),
+          );
+        }
+
+        if (provider === "mangapill" && !id.includes("..") && MANGAPILL_SERIES_ID.test(id)) {
+          return withEdgeCache(
+            request,
+            async () => jsonResponse(await mangaPillSeriesDetail(url, id, order, page), 200, 120),
+          );
+        }
+
+        if (provider === "comizy" && !id.includes("..") && COMIZY_SERIES_ID.test(id)) {
+          return withEdgeCache(
+            request,
+            async () => jsonResponse(await comizySeriesDetail(url, id, order, page), 200, 120),
           );
         }
 
@@ -1169,6 +2327,35 @@ export async function mangoraWorkerFetch(request: Request): Promise<Response> {
         if (provider === "mangadex" && MANGADEX_UUID.test(rawChapterId)) {
           return withEdgeCache(request, async () => jsonResponse(await mangaDexPages(rawChapterId), 200, 120));
         }
+        if (provider === "inmanga" && INMANGA_UUID.test(rawChapterId)) {
+          return withEdgeCache(
+            request,
+            async () => jsonResponse(await inmangaPages(url, rawChapterId, mangaId), 200, 120),
+          );
+        }
+        if (provider === "leercapitulo" && !rawChapterId.includes("..") && LEERCAPITULO_CHAPTER_ID.test(rawChapterId)) {
+          return withEdgeCache(
+            request,
+            async () => jsonResponse(await leerCapituloPages(url, rawChapterId), 200, 120),
+          );
+        }
+        if (provider === "mangapill" && !rawChapterId.includes("..") && MANGAPILL_CHAPTER_ID.test(rawChapterId)) {
+          return withEdgeCache(
+            request,
+            async () => jsonResponse(await mangaPillPages(url, rawChapterId), 200, 120),
+          );
+        }
+        if (provider === "comizy" && !rawChapterId.includes("..")) {
+          const [partManga, actualChap] = rawChapterId.includes("|")
+            ? rawChapterId.split("|", 2)
+            : [mangaId, rawChapterId];
+          if (COMIZY_SERIES_ID.test(partManga || mangaId) && COMIZY_CHAPTER_ID.test(actualChap)) {
+            return withEdgeCache(
+              request,
+              async () => jsonResponse(await comizyPages(url, mangaId, rawChapterId), 200, 120),
+            );
+          }
+        }
         if (provider === "mangaoni") {
           const [compoundMangaId, compoundChapter] = rawChapterId.includes("|")
             ? rawChapterId.split("|", 2)
@@ -1207,7 +2394,11 @@ export async function mangoraWorkerFetch(request: Request): Promise<Response> {
 
     return jsonResponse({ error: "Consulta inválida" }, 400);
   } catch (error) {
-    const upstreamStatus = error instanceof Error && /^(MangaOni|MangaDex) respondió \d{3}$/.test(error.message);
+    const upstreamStatus =
+      error instanceof Error &&
+      /^(MangaOni|MangaDex|WeebCentral|InManga|LeerCapítulo|MangaPill|Comizy) respondió \d{3}$/.test(
+        error.message,
+      );
     const message = upstreamStatus ? error.message : "El proveedor no pudo entregar los datos solicitados.";
     console.warn("MangoraWorker", v1Route ?? path, error instanceof Error ? error.message : message);
     return jsonResponse({ error: message }, 502);

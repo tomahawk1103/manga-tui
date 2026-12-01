@@ -8,7 +8,7 @@ export function mangaOniPreview(): Plugin {
     const result = await mangaOniApi(new Request(new URL(url, "http://localhost"), { method }));
     response.statusCode = result.status;
     result.headers.forEach((value, name) => response.setHeader(name, value));
-    response.end(await result.text());
+    response.end(new Uint8Array(await result.arrayBuffer()));
   };
   return {
     name: "mangora-mangaoni-preview",

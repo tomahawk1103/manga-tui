@@ -696,7 +696,7 @@ const ES: Translations = {
         section: "explore",
         title: "Explorar",
         description:
-          "Busca series por título o géneros y cambia entre MangaOni (ES), WeebCentral (EN) y MangaDex en un clic.",
+          "Busca series en los 7 servidores (InManga, MangaOni, LeerCapítulo, MangaDex, WeebCentral, MangaPill y Comizy) o filtra por géneros.",
       },
       {
         glyph: "[■]",
@@ -824,9 +824,9 @@ const ES: Translations = {
     tagsSourceNote: "Búsqueda por categorías consultada vía MangaDex en tu idioma.",
     tagsAniListSourceNote: (providerName) =>
       `Resultados por etiqueta consultados vía AniList (al abrir una serie se busca automáticamente en ${providerName}).`,
-    webSourcesTitle: "Más fuentes y descargas offline en la app nativa",
+    webSourcesTitle: "Descargas offline y sin límites de proxy en la app nativa",
     webSourcesDesc:
-      "Mangora Web usa el proxy público con MangaOni, MangaDex y WeebCentral. Si quieres los 7 proveedores directos sin límites y descargas CBZ/EPUB/PDF/RAW, usa Mangora para Windows o Android.",
+      "Mangora Web incluye los 7 servidores mediante el proxy público. Para leer directo sin proxy, descargar en CBZ/EPUB/PDF/RAW offline y sincronizar AniList o MyAnimeList, usa Mangora para Windows o Android.",
     webDownloadAppBtn: "Descargar Mangora (Windows / Android) ↗",
   },
   series: {
@@ -1296,7 +1296,7 @@ const EN: Translations = {
         section: "explore",
         title: "Explore",
         description:
-          "Search titles by name or genres and switch between MangaOni (ES), WeebCentral (EN), and MangaDex in one click.",
+          "Search titles across all 7 sources (InManga, MangaOni, LeerCapítulo, MangaDex, WeebCentral, MangaPill, and Comizy) or filter by genres.",
       },
       {
         glyph: "[■]",
@@ -1424,9 +1424,9 @@ const EN: Translations = {
     tagsSourceNote: "Category search powered by MangaDex in your selected language.",
     tagsAniListSourceNote: (providerName) =>
       `Tag results powered by AniList (opening a series automatically resolves chapters on ${providerName}).`,
-    webSourcesTitle: "More sources & offline downloads in the native app",
+    webSourcesTitle: "Offline downloads & direct scraping in the native app",
     webSourcesDesc:
-      "Mangora Web uses the public proxy for MangaOni, MangaDex, and WeebCentral. For all 7 direct Rust sources without proxy limits and CBZ/EPUB/PDF/RAW offline downloads, get Mangora for Windows or Android.",
+      "Mangora Web includes all 7 sources through the public proxy. For direct scraping without proxy limits, CBZ/EPUB/PDF/RAW offline downloads, and AniList or MyAnimeList sync, get Mangora for Windows or Android.",
     webDownloadAppBtn: "Get Mangora App (Windows / Android) ↗",
   },
   series: {

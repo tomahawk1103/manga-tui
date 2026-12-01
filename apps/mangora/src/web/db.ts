@@ -90,6 +90,10 @@ interface StoredAppPrefs {
   onboardingCompleted: boolean;
   downloadFormat: InitialAppState["downloadFormat"];
   supportBannerDismissed: boolean;
+  mediaMode?: InitialAppState["mediaMode"];
+  animeTheme?: InitialAppState["animeTheme"];
+  animeProvider?: string;
+  animeVariant?: string;
   readerPrefs: InitialAppState["readerPrefs"];
 }
 
@@ -160,7 +164,7 @@ interface MemoryStore {
   nextSessionId: number;
 }
 
-export const WEB_BUILD_STAMP = "2026.11.27-r10";
+export const WEB_BUILD_STAMP = "2026.12.01-r11";
 
 const memoryStore: MemoryStore = {
   kv: new Map(),
@@ -521,7 +525,11 @@ function providerLabelFor(provider: string, availableProviders?: ProviderOption[
   if (norm === "mangadex") return "MangaDex 🌐";
   if (norm === "mangaoni") return "MangaOni 🇪🇸";
   if (norm === "inmanga") return "InManga 🇪🇸";
+  if (norm === "leercapitulo") return "LeerCapítulo 🇪🇸";
   if (norm === "weebcentral") return "WeebCentral 🇬🇧";
+  if (norm === "mangapill") return "MangaPill 🇬🇧";
+  if (norm === "comizy") return "Comizy 🇬🇧";
+  if (norm === "gdrive") return "Google Drive ☁";
   return provider;
 }
 
@@ -543,8 +551,17 @@ function defaultWebPrefs(availableProviders: ProviderOption[]): StoredAppPrefs {
   const lang = detectDefaultLanguage();
   const hasWeebcentral = availableProviders.some((p) => p.id === "weebcentral");
   const hasMangadex = availableProviders.some((p) => p.id === "mangadex");
+  const hasInmanga = availableProviders.some((p) => p.id === "inmanga");
   const recommended =
-    lang === "en" ? (hasWeebcentral ? "weebcentral" : hasMangadex ? "mangadex" : "mangaoni") : "mangaoni";
+    lang === "en"
+      ? hasWeebcentral
+        ? "weebcentral"
+        : hasMangadex
+          ? "mangadex"
+          : "mangaoni"
+      : hasInmanga
+        ? "inmanga"
+        : "mangaoni";
   return {
     uiLanguage: lang,
     themeMode: "paper",
@@ -777,8 +794,17 @@ function buildInitialAppStateFromData(params: {
   const uiLanguage: UiLanguage = stored.uiLanguage === "en" ? "en" : stored.uiLanguage === "es" ? "es" : base.uiLanguage;
   const hasWeebcentral = availableProviders.some((p) => p.id === "weebcentral");
   const hasMangadex = availableProviders.some((p) => p.id === "mangadex");
+  const hasInmanga = availableProviders.some((p) => p.id === "inmanga");
   const recommendedProvider =
-    uiLanguage === "en" ? (hasWeebcentral ? "weebcentral" : hasMangadex ? "mangadex" : "mangaoni") : "mangaoni";
+    uiLanguage === "en"
+      ? hasWeebcentral
+        ? "weebcentral"
+        : hasMangadex
+          ? "mangadex"
+          : "mangaoni"
+      : hasInmanga
+        ? "inmanga"
+        : "mangaoni";
   const activeProvider = validateProvider(
     stored.activeProvider ?? base.activeProvider,
     availableProviders,

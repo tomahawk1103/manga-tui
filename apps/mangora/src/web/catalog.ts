@@ -164,7 +164,7 @@ export function getCachedWebProviders(allProviders: ProviderOption[]): ProviderO
       Boolean(import.meta.env.VITE_MANGAONI_API_URL) && !import.meta.env.VITE_MANGORA_API_URL;
     const initialIds = isLegacyOnlyOverride
       ? new Set(["mangaoni"])
-      : new Set(["mangaoni", "mangadex", "weebcentral"]);
+      : new Set(["mangadex", "inmanga", "mangaoni", "leercapitulo", "weebcentral", "mangapill", "comizy"]);
     return allProviders.filter((p) => initialIds.has(p.id));
   }
   const supported = new Set(capabilitiesCache.providers);
@@ -598,8 +598,12 @@ function pickNextUnread(chapters: SeriesChapterItem[]): SeriesChapterItem | null
 
 function providerBadge(provider: string): string {
   if (provider === "mangadex") return "MangaDex 🌐";
+  if (provider === "inmanga") return "InManga 🇪🇸";
   if (provider === "mangaoni") return "MangaOni 🇪🇸";
+  if (provider === "leercapitulo") return "LeerCapítulo 🇪🇸";
   if (provider === "weebcentral") return "WeebCentral 🇬🇧";
+  if (provider === "mangapill") return "MangaPill 🇬🇧";
+  if (provider === "comizy") return "Comizy 🇬🇧";
   if (provider === "gdrive") return "Google Drive ☁";
   return provider;
 }
@@ -784,6 +788,55 @@ function buildMangaOniSearchCandidates(meta: AniListSearchMeta | null, fallbackT
     }
   }
   return out.slice(0, 4);
+}
+
+async function resolveV1SeriesForAniList(
+  meta: AniListSearchMeta | null,
+  fallbackTitle: string,
+  supportedProviders: string[],
+  order: "asc" | "desc",
+  page: number,
+  selection: SeriesSelection,
+  preferredLanguage?: string,
+): Promise<SeriesDetailResponse | null> {
+  const targetNames = [meta?.english, meta?.romaji, meta?.title, fallbackTitle, ...(meta?.synonyms ?? [])]
+    .map((s) => (s ? normalizeMatchTitle(s) : ""))
+    .filter(Boolean);
+  const candidates = buildMangaOniSearchCandidates(meta, fallbackTitle);
+  const searchPriority = ["inmanga", "mangaoni", "leercapitulo", "weebcentral", "comizy", "mangapill", "mangadex"]
+    .filter((id) => supportedProviders.includes(id));
+
+  for (const prov of searchPriority) {
+    for (const q of candidates.slice(0, 2)) {
+      try {
+        const res = await webSearchCatalog(prov, q, 1);
+        const hits = res.items;
+        if (!Array.isArray(hits) || hits.length === 0) continue;
+        const matched =
+          hits.find((hit) => targetNames.includes(normalizeMatchTitle(hit.title))) ??
+          hits.find((hit) => {
+            const normHit = normalizeMatchTitle(hit.title);
+            return targetNames.some((t) => normHit.includes(t) || t.includes(normHit));
+          }) ??
+          hits[0];
+        if (matched) {
+          return await webGetSeriesDetail(
+            {
+              mangaId: matched.id,
+              provider: matched.provider || prov,
+              title: matched.title,
+              coverUrl: matched.coverUrl || selection.coverUrl || null,
+              description: matched.description ?? selection.description ?? null,
+            },
+            { language: preferredLanguage, order, page },
+          );
+        }
+      } catch {
+        // Try next candidate/provider
+      }
+    }
+  }
+  return null;
 }
 
 async function resolveMangaOniSeriesForAniList(
@@ -1114,16 +1167,38 @@ export async function webGetSeriesDetail(
       anilistSearchMetaCache.get(mangaId) ??
       (Number.isFinite(numericId) ? await fetchAniListMediaById(numericId) : null);
 
-    const matched = await resolveMangaOniSeriesForAniList(meta, selection.title);
-    if (matched) {
-      const detail = await fetchLegacyMangaOniDetail(matched.id, selection, "mangaoni", order, page);
-      return {
-        ...detail,
-        title: detail.title || meta?.title || selection.title,
-        coverUrl: meta?.coverUrl || selection.coverUrl || detail.coverUrl,
-        description: meta?.description || detail.description || selection.description || null,
-        genres: detail.genres.length > 0 ? detail.genres : meta?.genres ?? [],
-      };
+    const caps = await detectWorkerCapabilities();
+    if (caps.v1Supported) {
+      const resolvedDetail = await resolveV1SeriesForAniList(
+        meta,
+        selection.title,
+        caps.providers,
+        order,
+        page,
+        selection,
+        options?.language,
+      );
+      if (resolvedDetail) {
+        return {
+          ...resolvedDetail,
+          title: resolvedDetail.title || meta?.title || selection.title,
+          coverUrl: meta?.coverUrl || selection.coverUrl || resolvedDetail.coverUrl,
+          description: meta?.description || resolvedDetail.description || selection.description || null,
+          genres: resolvedDetail.genres.length > 0 ? resolvedDetail.genres : meta?.genres ?? [],
+        };
+      }
+    } else {
+      const matched = await resolveMangaOniSeriesForAniList(meta, selection.title);
+      if (matched) {
+        const detail = await fetchLegacyMangaOniDetail(matched.id, selection, "mangaoni", order, page);
+        return {
+          ...detail,
+          title: detail.title || meta?.title || selection.title,
+          coverUrl: meta?.coverUrl || selection.coverUrl || detail.coverUrl,
+          description: meta?.description || detail.description || selection.description || null,
+          genres: detail.genres.length > 0 ? detail.genres : meta?.genres ?? [],
+        };
+      }
     }
 
     const dbState = await getWebMangaChapterState("anilist", mangaId);
@@ -1151,7 +1226,7 @@ export async function webGetSeriesDetail(
       nextUnreadChapter: null,
       chapters: [],
       onlineWarning:
-        "Esta serie se encontró en el catálogo de AniList, pero aún no está indexada en MangaOni Web. Usa la app de Mangora para Windows o Android para abrirla en cualquiera de los 7 proveedores.",
+        "Esta serie se encontró en el catálogo de AniList, pero no encontramos coincidencia automática de capítulos. Prueba a buscarla manualmente por su título o nombre alternativo en Explorar.",
     };
   }
 
@@ -1448,7 +1523,11 @@ export async function webOpenReaderChapter(request: OpenReaderChapterRequest): P
     chapterTitle: resolvedChapterTitle,
     chapterNumber: resolvedChapterNumber,
     volumeNumber: request.volumeNumber ?? null,
-    language: request.language ?? "es",
+    language:
+      request.language ??
+      (normProvider === "weebcentral" || normProvider === "mangapill" || normProvider === "comizy"
+        ? "en"
+        : "es"),
     pageCount: pages.length,
     initialPage,
     isOffline,
