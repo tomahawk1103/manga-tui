@@ -298,6 +298,6 @@ mod tests {
         assert_eq!(card.height, 675);
         assert!(card.suggested_filename.starts_with("mangora-stats-"));
         assert!(card.svg.contains("Sousou no Frieren"));
-        assert!(card.svg.contains("#f4ecd8"));
+        assert!(card.svg.contains("#f3e8d0"));
     }
 }

@@ -52,91 +52,91 @@ impl EditorialPalette {
                 id: self,
                 name_es: "Papel Clásico".to_string(),
                 name_en: "Classic Paper".to_string(),
-                description_es: "Papel editorial cálido y tinta negra de alto contraste.".to_string(),
-                description_en: "Warm editorial paper with high-contrast black ink.".to_string(),
+                description_es: "Papel washi cálido, tinta sumi y rojo bermellón de sello hanko.".to_string(),
+                description_en: "Warm washi paper, sumi ink and hanko-seal vermilion.".to_string(),
                 is_dark: false,
-                paper: "#f8f7f1".to_string(),
-                surface: "#ecebe3".to_string(),
-                ink: "#191918".to_string(),
-                red: "#cb3028".to_string(),
-                red_hover: "#a1201b".to_string(),
-                muted: "#55554f".to_string(),
-                line: "#c8c7bc".to_string(),
-                focus: "#0077b6".to_string(),
-                reader_bar_bg: "#191918".to_string(),
-                reader_bar_fg: "#f8f7f1".to_string(),
+                paper: "#f6f3ea".to_string(),
+                surface: "#ebe6d8".to_string(),
+                ink: "#1b1916".to_string(),
+                red: "#c7372c".to_string(),
+                red_hover: "#9f2a21".to_string(),
+                muted: "#5e5a51".to_string(),
+                line: "#cfc8b7".to_string(),
+                focus: "#1f5f99".to_string(),
+                reader_bar_bg: "#1b1916".to_string(),
+                reader_bar_fg: "#f6f3ea".to_string(),
             },
             Self::NightInk => PaletteSpec {
                 id: self,
                 name_es: "Tinta Nocturna".to_string(),
                 name_en: "Night Ink".to_string(),
-                description_es: "Modo oscuro en tinta mate pensado para lectura nocturna.".to_string(),
-                description_en: "Matte ink dark mode designed for late-night reading.".to_string(),
+                description_es: "Tinta sumi profunda con texto marfil sin deslumbrar y acentos coral.".to_string(),
+                description_en: "Deep sumi ink with glare-free ivory text and coral accents.".to_string(),
                 is_dark: true,
-                paper: "#141413".to_string(),
-                surface: "#1f1f1d".to_string(),
-                ink: "#f8f7f1".to_string(),
-                red: "#ff8a76".to_string(),
-                red_hover: "#cb3028".to_string(),
-                muted: "#b5b4a8".to_string(),
-                line: "#3a3a35".to_string(),
-                focus: "#4cc9f0".to_string(),
-                reader_bar_bg: "#0c0c0b".to_string(),
-                reader_bar_fg: "#f8f7f1".to_string(),
+                paper: "#121215".to_string(),
+                surface: "#1c1c21".to_string(),
+                ink: "#ece7dc".to_string(),
+                red: "#ff6f5e".to_string(),
+                red_hover: "#e5503f".to_string(),
+                muted: "#a8a49a".to_string(),
+                line: "#34343b".to_string(),
+                focus: "#7cc4ff".to_string(),
+                reader_bar_bg: "#0a0a0c".to_string(),
+                reader_bar_fg: "#ece7dc".to_string(),
             },
             Self::EditorialSepia => PaletteSpec {
                 id: self,
                 name_es: "Sepia Editorial".to_string(),
                 name_en: "Editorial Sepia".to_string(),
-                description_es: "Tonos de tomo antiguo y tinta marrón suave para descansar la vista.".to_string(),
-                description_en: "Vintage volume paper tones with soft brown ink for gentle contrast.".to_string(),
+                description_es: "Tomo antiguo: papel envejecido, tinta tostada y rojo bengala.".to_string(),
+                description_en: "Vintage tankōbon: aged paper, toasted ink and bengara red.".to_string(),
                 is_dark: false,
-                paper: "#f4ecd8".to_string(),
-                surface: "#e7dcc2".to_string(),
-                ink: "#2b2118".to_string(),
-                red: "#a83226".to_string(),
-                red_hover: "#832218".to_string(),
-                muted: "#665746".to_string(),
-                line: "#cbbba0".to_string(),
-                focus: "#1d6fa5".to_string(),
-                reader_bar_bg: "#2b2118".to_string(),
-                reader_bar_fg: "#f4ecd8".to_string(),
+                paper: "#f3e8d0".to_string(),
+                surface: "#e8dabb".to_string(),
+                ink: "#2e2219".to_string(),
+                red: "#a33a26".to_string(),
+                red_hover: "#7d2b1b".to_string(),
+                muted: "#6a5845".to_string(),
+                line: "#d1bf9c".to_string(),
+                focus: "#2c6788".to_string(),
+                reader_bar_bg: "#2e2219".to_string(),
+                reader_bar_fg: "#f3e8d0".to_string(),
             },
             Self::ShonenRed => PaletteSpec {
                 id: self,
                 name_es: "Shonen Rojo".to_string(),
                 name_en: "Shonen Red".to_string(),
-                description_es: "Papel blanco vivo con acentos rojos intensos de revista semanal.".to_string(),
-                description_en: "Crisp white stock with bold weekly-magazine crimson accents.".to_string(),
+                description_es: "Revista semanal: papel blanco brillante y rojo shōnen de portada.".to_string(),
+                description_en: "Weekly magazine: bright white stock and cover-splash shōnen red.".to_string(),
                 is_dark: false,
-                paper: "#fffaf5".to_string(),
-                surface: "#fcebe6".to_string(),
-                ink: "#171414".to_string(),
-                red: "#d91e2a".to_string(),
-                red_hover: "#a6111c".to_string(),
-                muted: "#5a4c4c".to_string(),
-                line: "#e3c2bd".to_string(),
-                focus: "#0077b6".to_string(),
-                reader_bar_bg: "#171414".to_string(),
-                reader_bar_fg: "#fffaf5".to_string(),
+                paper: "#fffdf8".to_string(),
+                surface: "#fbebe5".to_string(),
+                ink: "#141111".to_string(),
+                red: "#e0101e".to_string(),
+                red_hover: "#b30a16".to_string(),
+                muted: "#5c4f4f".to_string(),
+                line: "#eccac3".to_string(),
+                focus: "#0b5fbf".to_string(),
+                reader_bar_bg: "#141111".to_string(),
+                reader_bar_fg: "#fffdf8".to_string(),
             },
             Self::SumiSlate => PaletteSpec {
                 id: self,
                 name_es: "Sumi Grafito".to_string(),
                 name_en: "Sumi Slate".to_string(),
-                description_es: "Gris grafito equilibrado con trazos de tinta clara y coral.".to_string(),
-                description_en: "Balanced graphite slate with crisp light ink and coral highlights.".to_string(),
+                description_es: "Grafito índigo teñido aizome con acentos caqui.".to_string(),
+                description_en: "Aizome indigo graphite with persimmon accents.".to_string(),
                 is_dark: true,
-                paper: "#1c1f24".to_string(),
-                surface: "#252930".to_string(),
-                ink: "#eff1f5".to_string(),
-                red: "#f06553".to_string(),
-                red_hover: "#cb3028".to_string(),
-                muted: "#a6adb9".to_string(),
-                line: "#3b424d".to_string(),
-                focus: "#66b2ff".to_string(),
-                reader_bar_bg: "#121417".to_string(),
-                reader_bar_fg: "#eff1f5".to_string(),
+                paper: "#191c24".to_string(),
+                surface: "#232733".to_string(),
+                ink: "#e8ebf2".to_string(),
+                red: "#f2895a".to_string(),
+                red_hover: "#dc6b38".to_string(),
+                muted: "#9ca5b5".to_string(),
+                line: "#363c4b".to_string(),
+                focus: "#8ab4ff".to_string(),
+                reader_bar_bg: "#11131a".to_string(),
+                reader_bar_fg: "#e8ebf2".to_string(),
             },
         }
     }
@@ -568,22 +568,22 @@ mod tests {
         assert_eq!(specs.len(), 5);
 
         let classic = EditorialPalette::ClassicPaper.spec();
-        assert_eq!(classic.paper, "#f8f7f1");
-        assert_eq!(classic.surface, "#ecebe3");
-        assert_eq!(classic.ink, "#191918");
-        assert_eq!(classic.red, "#cb3028");
-        assert_eq!(classic.red_hover, "#a1201b");
-        assert_eq!(classic.muted, "#55554f");
-        assert_eq!(classic.line, "#c8c7bc");
-        assert_eq!(classic.focus, "#0077b6");
+        assert_eq!(classic.paper, "#f6f3ea");
+        assert_eq!(classic.surface, "#ebe6d8");
+        assert_eq!(classic.ink, "#1b1916");
+        assert_eq!(classic.red, "#c7372c");
+        assert_eq!(classic.red_hover, "#9f2a21");
+        assert_eq!(classic.muted, "#5e5a51");
+        assert_eq!(classic.line, "#cfc8b7");
+        assert_eq!(classic.focus, "#1f5f99");
         assert!(!classic.is_dark);
 
         let night = EditorialPalette::NightInk.spec();
-        assert_eq!(night.paper, "#141413");
-        assert_eq!(night.surface, "#1f1f1d");
-        assert_eq!(night.ink, "#f8f7f1");
-        assert_eq!(night.red, "#ff8a76");
-        assert_eq!(night.line, "#3a3a35");
+        assert_eq!(night.paper, "#121215");
+        assert_eq!(night.surface, "#1c1c21");
+        assert_eq!(night.ink, "#ece7dc");
+        assert_eq!(night.red, "#ff6f5e");
+        assert_eq!(night.line, "#34343b");
         assert!(night.is_dark);
 
         let backgrounds = all_reader_background_specs();

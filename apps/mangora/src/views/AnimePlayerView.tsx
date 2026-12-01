@@ -411,7 +411,7 @@ export function AnimePlayerView({
       aria-label={snapshot?.title ?? request.title ?? "Anime Player"}
       className="fixed inset-0 z-50 flex flex-col bg-[var(--paper)] text-[var(--ink)]"
     >
-      <AnimeBackdropArt theme={animeTheme} className="opacity-30" />
+      <AnimeBackdropArt theme={animeTheme} className="opacity-30" animated={false} />
 
       {/* Cinema Top Bar */}
       <header className="ink-bar relative z-10 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b-2 border-[var(--ink)] px-3 py-2.5 sm:px-5">

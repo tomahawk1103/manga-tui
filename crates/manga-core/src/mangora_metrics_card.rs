@@ -490,8 +490,8 @@ mod tests {
 
         assert!(svg_es.starts_with("<svg "));
         assert!(svg_es.ends_with("</svg>\n"));
-        assert!(svg_es.contains("#f8f7f1"));
-        assert!(svg_es.contains("#cb3028"));
+        assert!(svg_es.contains("#f6f3ea"));
+        assert!(svg_es.contains("#c7372c"));
         assert!(svg_es.contains("mangora-screentone"));
         assert!(svg_es.contains("Alvaro &lt;Reader&gt;"));
         assert!(svg_es.contains("Berserk &amp; &lt;Friends&gt;"));
@@ -504,8 +504,8 @@ mod tests {
             reader_alias: None,
             include_screentone: false,
         });
-        assert!(svg_night_en.contains("#141413"));
-        assert!(svg_night_en.contains("#ff8a76"));
+        assert!(svg_night_en.contains("#121215"));
+        assert!(svg_night_en.contains("#ff6f5e"));
         assert!(!svg_night_en.contains("mangora-screentone"));
         assert!(svg_night_en.contains("840 pages"));
         assert!(svg_night_en.contains("100 % on-device local"));

@@ -93,7 +93,7 @@ export function OnboardingWizard({
   useEffect(() => {
     const themeColorMeta = document.querySelector('meta[name="theme-color"]');
     if (themeColorMeta) {
-      themeColorMeta.setAttribute("content", selectedTheme === "ink" ? "#141413" : "#f8f7f1");
+      themeColorMeta.setAttribute("content", selectedTheme === "ink" ? "#121215" : "#f6f3ea");
     }
   }, [selectedTheme]);
 
