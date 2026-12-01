@@ -28,6 +28,7 @@ interface AnimeDetailViewProps {
   selection: AnimeSelection;
   language: UiLanguage;
   defaultVariant: string;
+  refreshTick?: number;
   onBack: () => void;
   onStartPlayback: (req: StartAnimePlaybackRequest) => void;
   onOverviewRefresh: () => Promise<void>;
@@ -48,6 +49,7 @@ export function AnimeDetailView({
   selection,
   language,
   defaultVariant,
+  refreshTick = 0,
   onBack,
   onStartPlayback,
   onOverviewRefresh,
@@ -82,6 +84,19 @@ export function AnimeDetailView({
   useEffect(() => {
     void loadDetails();
   }, [loadDetails]);
+
+  useEffect(() => {
+    if (refreshTick <= 0) return;
+    let active = true;
+    void getAnimeDetails(selection.provider, selection.slug)
+      .then((next) => {
+        if (active) setDetails(next);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [refreshTick, selection.provider, selection.slug]);
 
   const orderedEpisodes = useMemo(() => {
     if (!details) return [];

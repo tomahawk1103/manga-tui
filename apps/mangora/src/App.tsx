@@ -231,6 +231,7 @@ export function App() {
   const [integrationsOverview, setIntegrationsOverview] = useState<IntegrationsOverviewDto | null>(null);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [downloadCompletedTick, setDownloadCompletedTick] = useState(0);
+  const [animeRefreshTick, setAnimeRefreshTick] = useState(0);
   const [navigationTarget, setNavigationTarget] = useState<"genres" | "search" | null>(null);
   const [replayOnboarding, setReplayOnboarding] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -972,6 +973,7 @@ export function App() {
 
   const handleCloseAnimePlayer = () => {
     setAnimePlayerRequest(null);
+    setAnimeRefreshTick((tick) => tick + 1);
     void loadAnimeOverview();
   };
 
@@ -1065,6 +1067,7 @@ export function App() {
                 selection={selectedAnime}
                 language={appState.uiLanguage}
                 defaultVariant={appState.animeVariant}
+                refreshTick={animeRefreshTick}
                 onBack={() => setSelectedAnime(null)}
                 onStartPlayback={startAnimePlayer}
                 onOverviewRefresh={loadAnimeOverview}

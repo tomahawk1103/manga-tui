@@ -130,6 +130,7 @@ export function ReaderView({
   const pageRefs = useRef<Array<HTMLDivElement | null>>([]);
   const latestSessionRef = useRef<ReaderSessionResponse | null>(null);
   const latestPageRef = useRef(0);
+  const latestEffectivePageRef = useRef(0);
   const lastSavedKeyRef = useRef<string>("");
 
   const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
@@ -165,6 +166,17 @@ export function ReaderView({
 
   const activeSpreadPages = spreads[currentSpreadIndex] ?? [];
 
+  const effectivePage = useMemo(() => {
+    if (prefs.viewMode === "double" && activeSpreadPages.length > 0) {
+      return activeSpreadPages[activeSpreadPages.length - 1];
+    }
+    return currentPage;
+  }, [prefs.viewMode, activeSpreadPages, currentPage]);
+
+  useEffect(() => {
+    latestEffectivePageRef.current = effectivePage;
+  }, [effectivePage]);
+
   const { flushSession } = useReadingSessionTracker({
     mangaId: session?.mangaId ?? "",
     provider: session?.provider ?? "",
@@ -181,11 +193,11 @@ export function ReaderView({
   });
 
   const flushProgress = useCallback(
-    async (targetSession: ReaderSessionResponse | null, pageIdx: number) => {
+    async (targetSession: ReaderSessionResponse | null, pageIdx: number, force = false) => {
       if (!targetSession || targetSession.pageCount <= 0) return;
       const bounded = Math.max(0, Math.min(targetSession.pageCount - 1, pageIdx));
       const key = `${targetSession.chapterId}::${bounded}`;
-      if (lastSavedKeyRef.current === key) return;
+      if (!force && lastSavedKeyRef.current === key) return;
       lastSavedKeyRef.current = key;
       try {
         await source.saveProgress({
@@ -220,7 +232,8 @@ export function ReaderView({
         setSession(res);
         setCurrentPage(res.initialPage);
         latestPageRef.current = res.initialPage;
-        lastSavedKeyRef.current = `${res.chapterId}::${res.initialPage}`;
+        latestEffectivePageRef.current = res.initialPage;
+        lastSavedKeyRef.current = res.pageCount > 1 ? `${res.chapterId}::${res.initialPage}` : "";
       })
       .catch((error) => {
         if (!active) return;
@@ -251,7 +264,7 @@ export function ReaderView({
   }, [currentPage, prefs.viewMode, session?.sessionId]);
 
   useEffect(() => {
-    const save = () => void flushProgress(latestSessionRef.current, latestPageRef.current);
+    const save = () => void flushProgress(latestSessionRef.current, latestEffectivePageRef.current);
     const onVisibilityChange = () => {
       if (document.visibilityState === "hidden") save();
     };
@@ -264,14 +277,18 @@ export function ReaderView({
     };
   }, [flushProgress]);
 
-  // Debounced auto-save reading progress on page change
+  // Debounced auto-save reading progress on page change (immediate at final page)
   useEffect(() => {
     if (!session) return;
+    if (effectivePage >= session.pageCount - 1) {
+      void flushProgress(session, effectivePage, session.pageCount <= 1);
+      return;
+    }
     const timer = window.setTimeout(() => {
-      void flushProgress(session, currentPage);
+      void flushProgress(session, effectivePage);
     }, 400);
     return () => window.clearTimeout(timer);
-  }, [session, currentPage, flushProgress]);
+  }, [session, effectivePage, flushProgress]);
 
   // Preload next 3 pages in background
   useEffect(() => {
@@ -313,10 +330,17 @@ export function ReaderView({
   );
 
   const handleOpenNeighbor = useCallback(
-    async (neighbor: ReaderChapterNeighbor | null) => {
+    async (neighbor: ReaderChapterNeighbor | null, markCurrentComplete = false) => {
       if (!neighbor) return;
+      const curSession = latestSessionRef.current;
+      const isForwardNext = Boolean(curSession?.nextChapter && neighbor.id === curSession.nextChapter.id);
+      const shouldComplete = markCurrentComplete || isForwardNext;
+      const targetPage =
+        shouldComplete && curSession && curSession.pageCount > 0
+          ? curSession.pageCount - 1
+          : latestEffectivePageRef.current;
       await Promise.all([
-        flushProgress(latestSessionRef.current, latestPageRef.current),
+        flushProgress(curSession, targetPage, shouldComplete),
         flushSession(),
       ]);
       if (onNavigateChapter) {
@@ -335,16 +359,24 @@ export function ReaderView({
     [flushProgress, flushSession, onNavigateChapter],
   );
 
-  const handleClose = useCallback(async () => {
-    await Promise.all([
-      flushProgress(latestSessionRef.current, latestPageRef.current),
-      flushSession(),
-    ]);
-    if (isFullscreen) {
-      await toggleNativeFullscreen().catch(() => false);
-    }
-    await onClose();
-  }, [flushProgress, flushSession, isFullscreen, onClose]);
+  const handleClose = useCallback(
+    async (markCurrentComplete = false) => {
+      const curSession = latestSessionRef.current;
+      const targetPage =
+        markCurrentComplete && curSession && curSession.pageCount > 0
+          ? curSession.pageCount - 1
+          : latestEffectivePageRef.current;
+      await Promise.all([
+        flushProgress(curSession, targetPage, markCurrentComplete),
+        flushSession(),
+      ]);
+      if (isFullscreen) {
+        await toggleNativeFullscreen().catch(() => false);
+      }
+      await onClose();
+    },
+    [flushProgress, flushSession, isFullscreen, onClose],
+  );
 
   const jumpToPage = useCallback(
     (targetPage: number) => {
@@ -493,8 +525,25 @@ export function ReaderView({
 
   const handleCascadeScroll = () => {
     const container = cascadeContainerRef.current;
-    if (!container || !session) return;
+    if (!container || !session || session.pageCount <= 0) return;
     const containerRect = container.getBoundingClientRect();
+    const lastIdx = session.pageCount - 1;
+    const lastEl = pageRefs.current[lastIdx];
+    const lastRect = lastEl?.getBoundingClientRect();
+    const nearScrollBottom =
+      container.scrollTop + container.clientHeight >= container.scrollHeight - 120;
+    const lastPageBottomVisible =
+      Boolean(lastRect) &&
+      lastRect!.bottom <= containerRect.bottom + 80 &&
+      lastRect!.top < containerRect.bottom;
+
+    if (nearScrollBottom || lastPageBottomVisible) {
+      if (lastIdx !== currentPage) {
+        setCurrentPage(lastIdx);
+      }
+      return;
+    }
+
     const probeY = containerRect.top + Math.min(180, containerRect.height * 0.25);
 
     let closestIdx = currentPage;
@@ -1086,7 +1135,7 @@ export function ReaderView({
                 {session.nextChapter ? (
                   <button
                     type="button"
-                    onClick={() => void handleOpenNeighbor(session.nextChapter)}
+                    onClick={() => void handleOpenNeighbor(session.nextChapter, true)}
                     className="editorial-btn-primary min-h-[44px] text-xs"
                   >
                     <span>
@@ -1097,7 +1146,7 @@ export function ReaderView({
                 ) : (
                   <button
                     type="button"
-                    onClick={() => void handleClose()}
+                    onClick={() => void handleClose(true)}
                     className="editorial-btn-primary min-h-[44px] text-xs"
                   >
                     <ArrowLeft className="h-4 w-4" aria-hidden="true" />

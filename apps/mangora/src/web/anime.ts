@@ -790,7 +790,7 @@ export async function webSaveAnimeProgress(payload: SaveAnimeProgressPayload): P
   const existing = entry.episodes[payload.episodeNumber];
   const watched =
     Boolean(existing?.watched) ||
-    (payload.durationSeconds > 30 && payload.positionSeconds / payload.durationSeconds >= 0.85);
+    (payload.durationSeconds > 0 && payload.positionSeconds / payload.durationSeconds >= 0.85);
 
   entry.episodes[payload.episodeNumber] = {
     watched,

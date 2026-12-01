@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Check,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
@@ -17,6 +18,7 @@ import {
   stopAnimePlayback,
   switchAnimeEpisode,
   switchAnimeMirror,
+  toggleAnimeEpisodeWatched,
 } from "../lib/tauri";
 import type {
   AnimePlaybackSnapshotDto,
@@ -96,42 +98,97 @@ export function AnimePlayerView({
   const triedMirrorsRef = useRef<Set<number>>(new Set());
   const snapshotRef = useRef<AnimePlaybackSnapshotDto | null>(null);
   const readyRef = useRef(false);
+  const markedWatchedRef = useRef<Set<string>>(new Set());
+  const embedOpenedAtRef = useRef<number>(Date.now());
 
   const [snapshot, setSnapshot] = useState<AnimePlaybackSnapshotDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [statusText, setStatusText] = useState<string>("");
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [isCurrentWatched, setIsCurrentWatched] = useState(false);
 
   useEffect(() => {
     snapshotRef.current = snapshot;
   }, [snapshot]);
 
-  const persistProgressNow = useCallback(async () => {
+  useEffect(() => {
+    if (!snapshot) return;
+    embedOpenedAtRef.current = Date.now();
+    const watchedByProgress =
+      snapshot.durationSeconds > 0 &&
+      snapshot.positionSeconds / snapshot.durationSeconds >= 0.85;
+    setIsCurrentWatched(
+      markedWatchedRef.current.has(snapshot.episodeNumber) || watchedByProgress,
+    );
+  }, [snapshot?.generation, snapshot?.episodeNumber]);
+
+  const setEpisodeWatched = useCallback(
+    async (snap: AnimePlaybackSnapshotDto, watched: boolean) => {
+      try {
+        const res = await toggleAnimeEpisodeWatched({
+          provider: snap.ownerProvider,
+          slug: snap.slug,
+          title: snap.title,
+          coverUrl: snap.coverUrl,
+          status: snap.status,
+          episodeNumber: snap.episodeNumber,
+          episodeId: snap.episodes[snap.episodeIndex]?.id ?? null,
+          watched,
+        });
+        if (res.isWatched) {
+          markedWatchedRef.current.add(snap.episodeNumber);
+        } else {
+          markedWatchedRef.current.delete(snap.episodeNumber);
+        }
+        if (snapshotRef.current?.episodeNumber === snap.episodeNumber) {
+          setIsCurrentWatched(res.isWatched);
+        }
+        return res.isWatched;
+      } catch {
+        return null;
+      }
+    },
+    [],
+  );
+
+  const persistProgressNow = useCallback(async (completed = false) => {
     const snap = snapshotRef.current;
     const video = videoRef.current;
     if (!snap || !video || !readyRef.current) return;
     if (!Number.isFinite(video.duration) || video.duration <= 0) return;
 
+    const positionSeconds = completed
+      ? video.duration
+      : Math.min(video.currentTime, video.duration);
+
     try {
       await saveAnimeProgress({
         generation: snap.generation,
         episodeNumber: snap.episodeNumber,
-        positionSeconds: Math.min(video.currentTime, video.duration),
+        positionSeconds,
         durationSeconds: video.duration,
       });
+      if (completed || positionSeconds / video.duration >= 0.85) {
+        markedWatchedRef.current.add(snap.episodeNumber);
+        setIsCurrentWatched(true);
+      }
     } catch {
       // Non-fatal background progress save
     }
   }, []);
 
   const handleClose = useCallback(async () => {
+    const snap = snapshotRef.current;
     await persistProgressNow();
+    if (snap?.kind === "Embed" && Date.now() - embedOpenedAtRef.current >= 12 * 60 * 1000) {
+      await setEpisodeWatched(snap, true);
+    }
     hlsRef.current?.destroy();
     hlsRef.current = null;
     await stopAnimePlayback().catch(() => {});
     onClose();
-  }, [onClose, persistProgressNow]);
+  }, [onClose, persistProgressNow, setEpisodeWatched]);
 
   useEffect(() => {
     let active = true;
@@ -277,6 +334,9 @@ export function AnimePlayerView({
       setStatusText(isEn ? "Switching episode..." : "Cambiando episodio...");
       try {
         await persistProgressNow();
+        if (snapshot.kind === "Embed" && episodeIndex > snapshot.episodeIndex) {
+          await setEpisodeWatched(snapshot, true);
+        }
         const updated = await switchAnimeEpisode(episodeIndex);
         triedMirrorsRef.current = new Set([updated.mirrorIndex]);
         setSnapshot(updated);
@@ -287,7 +347,7 @@ export function AnimePlayerView({
         setBusy(false);
       }
     },
-    [busy, isEn, persistProgressNow, snapshot],
+    [busy, isEn, persistProgressNow, setEpisodeWatched, snapshot],
   );
 
   const handleSelectMirror = useCallback(
@@ -441,6 +501,42 @@ export function AnimePlayerView({
 
         {snapshot && (
           <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                void setEpisodeWatched(snapshot, !isCurrentWatched).then((next) => {
+                  if (typeof next === "boolean") {
+                    onNotify(
+                      next
+                        ? isEn
+                          ? `Ep. ${snapshot.episodeNumber} marked watched`
+                          : `Ep. ${snapshot.episodeNumber} marcado como visto`
+                        : isEn
+                          ? `Ep. ${snapshot.episodeNumber} marked unwatched`
+                          : `Ep. ${snapshot.episodeNumber} marcado como no visto`,
+                    );
+                  }
+                });
+              }}
+              aria-pressed={isCurrentWatched}
+              className={`inline-flex cursor-pointer items-center gap-1 border border-[var(--line)] px-2.5 py-1.5 font-mono-editorial text-[11px] font-bold transition-colors ${
+                isCurrentWatched
+                  ? "bg-[var(--ok,#1b7a43)] text-white"
+                  : "hover:bg-[var(--red)] hover:text-white"
+              }`}
+            >
+              <Check className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>
+                {isCurrentWatched
+                  ? isEn
+                    ? "Watched"
+                    : "Visto"
+                  : isEn
+                    ? "Mark watched"
+                    : "Marcar visto"}
+              </span>
+            </button>
             {isTauriRuntime() && (
               <>
                 <button
@@ -509,7 +605,7 @@ export function AnimePlayerView({
             controls
             playsInline
             onPause={() => void persistProgressNow()}
-            onEnded={() => void persistProgressNow()}
+            onEnded={() => void persistProgressNow(true)}
             onError={() => {
               if (videoRef.current?.error) void tryFallbackMirror();
             }}

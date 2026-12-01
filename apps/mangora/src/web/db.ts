@@ -1170,7 +1170,10 @@ async function saveWebReaderProgressInternal(
   const nowIso = new Date().toISOString();
   const mKey = mangaKey(payload.provider, payload.mangaId);
   const cKey = chapterKey(payload.provider, payload.mangaId, payload.chapterId);
-  const existing = await getChapter(cKey);
+  const altKey = payload.chapterId.includes("|")
+    ? chapterKey(payload.provider, payload.mangaId, payload.chapterId.split("|")[1])
+    : null;
+  const existing = (await getChapter(cKey)) ?? (altKey ? await getChapter(altKey) : undefined);
   const totalPages = payload.totalPages ?? existing?.totalPages ?? null;
   const reachedEnd = totalPages !== null && totalPages > 0 && payload.pageIndex >= totalPages - 1;
   const isRead = Boolean(existing?.isRead || reachedEnd);
@@ -1241,10 +1244,24 @@ export async function getWebMangaChapterState(
   const mKey = mangaKey(provider, mangaId);
   const [manga, chapters] = await Promise.all([getManga(mKey), getChaptersByMangaKey(mKey)]);
   const chaptersByKey = new Map<string, WebChapterRecord>();
+  const mergeRecord = (lookupKey: string, ch: WebChapterRecord) => {
+    const prev = chaptersByKey.get(lookupKey);
+    if (!prev) {
+      chaptersByKey.set(lookupKey, ch);
+      return;
+    }
+    const mergedRead = Boolean(prev.isRead || ch.isRead);
+    const newer = ch.updatedAt >= prev.updatedAt ? ch : prev;
+    chaptersByKey.set(lookupKey, {
+      ...newer,
+      isRead: mergedRead,
+      isBookmarked: Boolean(prev.isBookmarked || ch.isBookmarked),
+    });
+  };
   for (const ch of chapters) {
-    chaptersByKey.set(ch.id, ch);
+    mergeRecord(ch.id, ch);
     if (ch.id.includes("|")) {
-      chaptersByKey.set(ch.id.split("|")[1], ch);
+      mergeRecord(ch.id.split("|")[1], ch);
     }
   }
   return {
