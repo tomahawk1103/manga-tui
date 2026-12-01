@@ -14,13 +14,17 @@ import {
   RotateCcw,
   Settings2,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   Terminal,
+  Tv,
   Unlink,
   Upload,
+  Zap,
 } from "lucide-react";
-import { AppearanceCustomizerPanel } from "../features/hito5";
+import { ANIME_THEME_SPECS, AppearanceCustomizerPanel } from "../features/hito5";
 import type {
+  AnimePreferencesPayload,
   InitialAppState,
   IntegrationsOverviewDto,
   OAuthStartResultDto,
@@ -71,6 +75,7 @@ interface SettingsViewProps {
   onChangeLanguage: (lang: UiLanguage) => Promise<void>;
   onChangeTheme: (mode: ThemeMode) => Promise<void>;
   onChangeProvider: (provider: string) => Promise<void>;
+  onUpdateAnimePrefs?: (payload: AnimePreferencesPayload) => Promise<void>;
   onSaveGenres: (genres: string[]) => Promise<void>;
   onRelaunchTour: () => void;
   onOpenDataFolder: () => Promise<void>;
@@ -90,6 +95,7 @@ export function SettingsView({
   onChangeLanguage,
   onChangeTheme,
   onChangeProvider,
+  onUpdateAnimePrefs,
   onSaveGenres,
   onRelaunchTour,
   onOpenDataFolder,
@@ -660,6 +666,148 @@ export function SettingsView({
             </section>
 
             <AppearanceCustomizerPanel language={appState.uiLanguage} />
+
+            {onUpdateAnimePrefs && (
+              <section className="editorial-card space-y-5 p-6">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="eyebrow mb-1">
+                      {appState.uiLanguage === "en" ? "Anime Mode" : "Modo Anime"}
+                    </p>
+                    <h2 className="font-display text-2xl">
+                      {appState.uiLanguage === "en"
+                        ? "Anime Atmosphere & Playback"
+                        : "Ambiente y Reproducción Anime"}
+                    </h2>
+                    <p className="text-sm text-[var(--muted)]">
+                      {appState.uiLanguage === "en"
+                        ? "Pick which visual theme activates automatically when switching Mangora to Anime."
+                        : "Elige qué estética visual se activa automáticamente al pulsar el switch a Anime."}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 font-mono-editorial text-xs">
+                    <Tv className="h-4 w-4 text-[var(--red-text)]" />
+                    <span>{appState.mediaMode === "anime" ? "ANIME ACTIVO" : "MANGA ACTIVO"}</span>
+                  </div>
+                </div>
+
+                <div className="grid gap-4 md:grid-cols-2">
+                  {(["edgerunners", "sakura"] as const).map((themeId) => {
+                    const spec = ANIME_THEME_SPECS[themeId];
+                    const active = appState.animeTheme === themeId;
+                    const Icon = themeId === "edgerunners" ? Zap : Sparkles;
+                    return (
+                      <button
+                        key={themeId}
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() => void onUpdateAnimePrefs({ animeTheme: themeId })}
+                        className={`cursor-pointer border-2 border-[var(--ink)] p-4 text-left transition-colors ${
+                          active
+                            ? "bg-[var(--ink)] text-[var(--paper)] shadow-[4px_4px_0_var(--red)]"
+                            : "bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--paper)]"
+                        }`}
+                      >
+                        <div className="mb-3 flex h-7 overflow-hidden border border-[var(--ink)]">
+                          <span className="flex-[2]" style={{ background: spec.paper }} />
+                          <span className="flex-1" style={{ background: spec.surface }} />
+                          <span className="flex-1" style={{ background: spec.red }} />
+                          <span className="flex-1" style={{ background: spec.shadow_color }} />
+                        </div>
+                        <div className="mb-1 flex items-center justify-between gap-2">
+                          <span className="flex items-center gap-2 text-sm font-bold">
+                            <Icon className="h-4 w-4" aria-hidden="true" />
+                            <span>
+                              {appState.uiLanguage === "en" ? spec.name_en : spec.name_es}
+                            </span>
+                          </span>
+                          <span className="font-mono-editorial text-[10px] uppercase">
+                            {active
+                              ? appState.uiLanguage === "en"
+                                ? "ACTIVE"
+                                : "ACTIVO"
+                              : spec.is_dark
+                                ? "DARK"
+                                : "LIGHT"}
+                          </span>
+                        </div>
+                        <p
+                          className={`text-xs ${
+                            active ? "text-[var(--paper)] opacity-90" : "text-[var(--muted)]"
+                          }`}
+                        >
+                          {appState.uiLanguage === "en"
+                            ? spec.description_en
+                            : spec.description_es}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid gap-4 border-t border-[var(--line)] pt-4 md:grid-cols-2">
+                  <div>
+                    <div className="mb-2 font-mono-editorial text-xs font-bold uppercase text-[var(--muted)]">
+                      {appState.uiLanguage === "en"
+                        ? "Default Anime Source"
+                        : "Proveedor Anime por defecto"}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(
+                        [
+                          { id: "animeav1", label: "AnimeAV1" },
+                          { id: "jkanime", label: "JKAnime" },
+                        ] as const
+                      ).map((prov) => (
+                        <button
+                          key={prov.id}
+                          type="button"
+                          disabled={isSaving}
+                          onClick={() => void onUpdateAnimePrefs({ animeProvider: prov.id })}
+                          className={`cursor-pointer border-2 border-[var(--ink)] px-3 py-2 font-mono-editorial text-xs font-bold ${
+                            appState.animeProvider === prov.id
+                              ? "bg-[var(--red)] text-white"
+                              : "bg-[var(--paper)] text-[var(--ink)] hover:bg-[var(--surface)]"
+                          }`}
+                        >
+                          {prov.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="mb-2 font-mono-editorial text-xs font-bold uppercase text-[var(--muted)]">
+                      {appState.uiLanguage === "en"
+                        ? "Preferred Audio / Subtitles"
+                        : "Variante preferida"}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(
+                        [
+                          { id: "sub", label: "SUB" },
+                          { id: "dub", label: "DUB" },
+                        ] as const
+                      ).map((variant) => (
+                        <button
+                          key={variant.id}
+                          type="button"
+                          disabled={isSaving}
+                          onClick={() => void onUpdateAnimePrefs({ animeVariant: variant.id })}
+                          className={`cursor-pointer border-2 border-[var(--ink)] px-3 py-2 font-mono-editorial text-xs font-bold ${
+                            appState.animeVariant === variant.id
+                              ? "bg-[var(--ink)] text-[var(--paper)]"
+                              : "bg-[var(--paper)] text-[var(--ink)] hover:bg-[var(--surface)]"
+                          }`}
+                        >
+                          {variant.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </section>
+            )}
           </div>
 
           <div

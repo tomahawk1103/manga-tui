@@ -1,12 +1,13 @@
-import { BookOpen, Compass, Download, HeartHandshake, Settings } from "lucide-react";
+import { BookOpen, Compass, Download, HeartHandshake, Settings, Tv } from "lucide-react";
 import { getTranslations } from "../lib/i18n";
-import type { NavSection, UiLanguage } from "../types/mangora";
+import type { MediaMode, NavSection, UiLanguage } from "../types/mangora";
 
 interface BottomNavProps {
   activeSection: NavSection;
   onSelectSection: (section: NavSection) => void;
   uiLanguage: UiLanguage;
   activeDownloadCount?: number;
+  mediaMode?: MediaMode;
 }
 
 export function BottomNav({
@@ -14,21 +15,31 @@ export function BottomNav({
   onSelectSection,
   uiLanguage,
   activeDownloadCount = 0,
+  mediaMode = "manga",
 }: BottomNavProps) {
   const t = getTranslations(uiLanguage);
+  const isAnime = mediaMode === "anime";
+  const isEn = uiLanguage === "en";
 
-  const items: Array<{ id: NavSection; label: string; icon: typeof BookOpen }> = [
-    { id: "home", label: t.navMobile.home, icon: BookOpen },
-    { id: "explore", label: t.navMobile.explore, icon: Compass },
-    { id: "downloads", label: t.navMobile.downloads, icon: Download },
-    { id: "settings", label: t.navMobile.settings, icon: Settings },
-    { id: "support", label: t.navMobile.support, icon: HeartHandshake },
-  ];
+  const items: Array<{ id: NavSection; label: string; icon: typeof BookOpen }> = isAnime
+    ? [
+        { id: "home", label: isEn ? "Anime" : "Cartelera", icon: Tv },
+        { id: "explore", label: t.navMobile.explore, icon: Compass },
+        { id: "settings", label: t.navMobile.settings, icon: Settings },
+        { id: "support", label: t.navMobile.support, icon: HeartHandshake },
+      ]
+    : [
+        { id: "home", label: t.navMobile.home, icon: BookOpen },
+        { id: "explore", label: t.navMobile.explore, icon: Compass },
+        { id: "downloads", label: t.navMobile.downloads, icon: Download },
+        { id: "settings", label: t.navMobile.settings, icon: Settings },
+        { id: "support", label: t.navMobile.support, icon: HeartHandshake },
+      ];
 
   return (
     <nav
       aria-label="Mobile navigation"
-      className="safe-bottom-nav grid shrink-0 grid-cols-5 border-t-2 border-[var(--ink)] bg-[var(--surface)] px-1 pt-1 md:hidden"
+      className={`safe-bottom-nav grid shrink-0 ${isAnime ? "grid-cols-4" : "grid-cols-5"} border-t-2 border-[var(--ink)] bg-[var(--surface)] px-1 pt-1 md:hidden`}
     >
       {items.map((item) => {
         const Icon = item.icon;

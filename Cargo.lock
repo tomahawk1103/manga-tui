@@ -3885,6 +3885,7 @@ dependencies = [
 name = "mangora"
 version = "0.1.0"
 dependencies = [
+ "anime-core",
  "base64 0.22.1",
  "httpmock",
  "log",

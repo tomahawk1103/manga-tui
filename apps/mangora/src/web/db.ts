@@ -570,6 +570,10 @@ function defaultWebPrefs(availableProviders: ProviderOption[]): StoredAppPrefs {
     onboardingCompleted: false,
     downloadFormat: "cbz",
     supportBannerDismissed: false,
+    mediaMode: "manga",
+    animeTheme: "edgerunners",
+    animeProvider: "animeav1",
+    animeVariant: "sub",
     readerPrefs: {
       viewMode: "cascade",
       direction: "rtl",
@@ -844,6 +848,10 @@ function buildInitialAppStateFromData(params: {
     onboardingCompleted: stored.onboardingCompleted ?? hasExistingData,
     downloadFormat: stored.downloadFormat ?? "cbz",
     supportBannerDismissed: Boolean(stored.supportBannerDismissed),
+    mediaMode: stored.mediaMode === "anime" ? "anime" : "manga",
+    animeTheme: stored.animeTheme === "sakura" ? "sakura" : "edgerunners",
+    animeProvider: stored.animeProvider === "jkanime" ? "jkanime" : "animeav1",
+    animeVariant: stored.animeVariant === "dub" ? "dub" : "sub",
     readerPrefs: {
       ...base.readerPrefs,
       ...(stored.readerPrefs ?? {}),

@@ -1,4 +1,5 @@
 pub mod anilist;
+pub mod anime;
 pub mod commands;
 pub mod downloads;
 pub mod feedback;
@@ -36,6 +37,7 @@ pub fn run() {
             let db_path = app_state.db_path().map_err(std::io::Error::other)?;
 
             app.manage(ReaderSessionStore::new());
+            app.manage(anime::AnimePlaybackStore::new());
             app.manage(integrations::PendingOAuthStore::new());
             app.manage(app_state);
 
@@ -108,6 +110,19 @@ pub fn run() {
             hito5::mangora_save_manga_genres,
             hito5::mangora_get_extended_reader_metrics,
             hito5::mangora_export_stats_card_svg,
+            anime::anime_get_overview,
+            anime::anime_get_home_feed,
+            anime::anime_search_catalog,
+            anime::anime_get_details,
+            anime::anime_toggle_favorite,
+            anime::anime_toggle_episode_watched,
+            anime::anime_start_playback,
+            anime::anime_switch_episode,
+            anime::anime_switch_mirror,
+            anime::anime_save_progress,
+            anime::anime_stop_playback,
+            anime::anime_open_external_player,
+            anime::anime_set_preferences,
         ])
         .run(tauri::generate_context!())
         .expect("error while running mangora tauri application");

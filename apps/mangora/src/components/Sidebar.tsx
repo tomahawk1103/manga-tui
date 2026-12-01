@@ -8,9 +8,12 @@ import {
   MessageSquarePlus,
   Moon,
   Settings,
+  Sparkles,
   Sun,
+  Tv,
+  Zap,
 } from "lucide-react";
-import type { NavSection, ThemeMode, UiLanguage } from "../types/mangora";
+import type { AnimeTheme, MediaMode, NavSection, ThemeMode, UiLanguage } from "../types/mangora";
 import { getTranslations } from "../lib/i18n";
 
 interface SidebarProps {
@@ -18,6 +21,10 @@ interface SidebarProps {
   onSelectSection: (section: NavSection) => void;
   themeMode: ThemeMode;
   onToggleTheme: () => void;
+  mediaMode?: MediaMode;
+  onChangeMediaMode?: (mode: MediaMode) => void;
+  animeTheme?: AnimeTheme;
+  onChangeAnimeTheme?: (theme: AnimeTheme) => void;
   onOpenFeedback: () => void;
   onOpenWebsite: () => void;
   uiLanguage: UiLanguage;
@@ -30,6 +37,10 @@ export function Sidebar({
   onSelectSection,
   themeMode,
   onToggleTheme,
+  mediaMode = "manga",
+  onChangeMediaMode,
+  animeTheme = "edgerunners",
+  onChangeAnimeTheme,
   onOpenFeedback,
   onOpenWebsite,
   uiLanguage,
@@ -37,13 +48,21 @@ export function Sidebar({
   activeDownloadCount = 0,
 }: SidebarProps) {
   const t = getTranslations(uiLanguage);
+  const isAnime = mediaMode === "anime";
+  const isEn = uiLanguage === "en";
 
-  const primaryItems: Array<{ id: NavSection; label: string; icon: typeof BookOpen }> = [
-    { id: "home", label: t.nav.home, icon: BookOpen },
-    { id: "explore", label: t.nav.explore, icon: Compass },
-    { id: "downloads", label: t.nav.downloads, icon: Download },
-    { id: "settings", label: t.nav.settings, icon: Settings },
-  ];
+  const primaryItems: Array<{ id: NavSection; label: string; icon: typeof BookOpen }> = isAnime
+    ? [
+        { id: "home", label: isEn ? "Broadcast" : "Cartelera", icon: Tv },
+        { id: "explore", label: isEn ? "Explore Anime" : "Explorar Anime", icon: Compass },
+        { id: "settings", label: t.nav.settings, icon: Settings },
+      ]
+    : [
+        { id: "home", label: t.nav.home, icon: BookOpen },
+        { id: "explore", label: t.nav.explore, icon: Compass },
+        { id: "downloads", label: t.nav.downloads, icon: Download },
+        { id: "settings", label: t.nav.settings, icon: Settings },
+      ];
 
   return (
     <aside
@@ -59,16 +78,53 @@ export function Sidebar({
         >
           <div className="flex items-center gap-3">
             <span className="mark" aria-hidden="true">
-              M!
+              {isAnime ? "A!" : "M!"}
             </span>
             <div className="min-w-0">
               <div className="font-display text-2xl tracking-tight text-[var(--ink)]">Mangora</div>
               <div className="font-mono-editorial text-[11px] uppercase tracking-wider text-[var(--muted)]">
-                {t.brandSubtitle} · v{appVersion}
+                {isAnime ? (isEn ? "Anime Mode" : "Modo Anime") : t.brandSubtitle} · v{appVersion}
               </div>
             </div>
           </div>
         </button>
+
+        {onChangeMediaMode && (
+          <div className="border-b-2 border-[var(--ink)] bg-[var(--surface)] p-3">
+            <div
+              role="group"
+              aria-label={isEn ? "Media mode" : "Modo de contenido"}
+              className="grid grid-cols-2 border-2 border-[var(--ink)] bg-[var(--paper)]"
+            >
+              <button
+                type="button"
+                aria-pressed={!isAnime}
+                onClick={() => onChangeMediaMode("manga")}
+                className={`flex cursor-pointer items-center justify-center gap-1.5 py-2 font-mono-editorial text-xs font-bold transition-colors ${
+                  !isAnime
+                    ? "bg-[var(--ink)] text-[var(--paper)]"
+                    : "text-[var(--ink)] hover:bg-[var(--surface)]"
+                }`}
+              >
+                <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>MANGA</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={isAnime}
+                onClick={() => onChangeMediaMode("anime")}
+                className={`flex cursor-pointer items-center justify-center gap-1.5 py-2 font-mono-editorial text-xs font-bold transition-colors ${
+                  isAnime
+                    ? "bg-[var(--red)] text-white"
+                    : "text-[var(--ink)] hover:bg-[var(--surface)]"
+                }`}
+              >
+                <Tv className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>ANIME</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         <nav className="flex flex-col gap-2 p-4" aria-label="Main navigation">
           {primaryItems.map((item) => {
@@ -133,20 +189,39 @@ export function Sidebar({
           <span className="truncate">{t.nav.support}</span>
         </button>
 
-        <button
-          type="button"
-          onClick={onToggleTheme}
-          className="flex w-full cursor-pointer items-center justify-between border border-[var(--ink)] bg-[var(--surface)] px-3 py-2 text-xs font-bold text-[var(--ink)] transition-colors hover:bg-[var(--ink)] hover:text-[var(--paper)]"
-        >
-          <span className="font-mono-editorial uppercase tracking-wide">
-            {themeMode === "paper" ? t.themePaper : t.themeInk}
-          </span>
-          {themeMode === "paper" ? (
-            <Moon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          ) : (
-            <Sun className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          )}
-        </button>
+        {isAnime && onChangeAnimeTheme ? (
+          <button
+            type="button"
+            onClick={() =>
+              onChangeAnimeTheme(animeTheme === "edgerunners" ? "sakura" : "edgerunners")
+            }
+            className="flex w-full cursor-pointer items-center justify-between border border-[var(--ink)] bg-[var(--surface)] px-3 py-2 text-xs font-bold text-[var(--ink)] transition-colors hover:bg-[var(--red)] hover:text-white"
+          >
+            <span className="font-mono-editorial uppercase tracking-wide">
+              {animeTheme === "edgerunners" ? "Edgerunners" : "Sakura"}
+            </span>
+            {animeTheme === "edgerunners" ? (
+              <Zap className="h-3.5 w-3.5 shrink-0 text-[var(--red-text)]" aria-hidden="true" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--red-text)]" aria-hidden="true" />
+            )}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            className="flex w-full cursor-pointer items-center justify-between border border-[var(--ink)] bg-[var(--surface)] px-3 py-2 text-xs font-bold text-[var(--ink)] transition-colors hover:bg-[var(--ink)] hover:text-[var(--paper)]"
+          >
+            <span className="font-mono-editorial uppercase tracking-wide">
+              {themeMode === "paper" ? t.themePaper : t.themeInk}
+            </span>
+            {themeMode === "paper" ? (
+              <Moon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            ) : (
+              <Sun className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            )}
+          </button>
+        )}
       </div>
     </aside>
   );

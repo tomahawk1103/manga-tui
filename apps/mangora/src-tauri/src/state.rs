@@ -25,6 +25,42 @@ const MANGORA_PREFS_FILE: &str = "mangora_prefs.json";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum MediaMode {
+    #[default]
+    Manga,
+    Anime,
+}
+
+impl MediaMode {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "manga" => Ok(Self::Manga),
+            "anime" => Ok(Self::Anime),
+            other => Err(format!("Unsupported media mode: '{other}'")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AnimeTheme {
+    #[default]
+    Edgerunners,
+    Sakura,
+}
+
+impl AnimeTheme {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "edgerunners" | "cyberpunk" | "neon" => Ok(Self::Edgerunners),
+            "sakura" | "hanami" | "cerezos" => Ok(Self::Sakura),
+            other => Err(format!("Unsupported anime theme: '{other}'")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum ThemeMode {
     #[default]
     Paper,
@@ -110,7 +146,15 @@ impl ReaderPrefs {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+fn default_anime_provider() -> String {
+    "animeav1".to_string()
+}
+
+fn default_anime_variant() -> String {
+    "sub".to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct MangoraPrefs {
     pub onboarding_completed: bool,
@@ -118,6 +162,37 @@ pub struct MangoraPrefs {
     pub theme_mode: ThemeMode,
     pub reader_prefs: ReaderPrefs,
     pub support_banner_dismissed: bool,
+    pub media_mode: MediaMode,
+    pub anime_theme: AnimeTheme,
+    #[serde(default = "default_anime_provider")]
+    pub anime_provider: String,
+    #[serde(default = "default_anime_variant")]
+    pub anime_variant: String,
+}
+
+impl Default for MangoraPrefs {
+    fn default() -> Self {
+        Self {
+            onboarding_completed: false,
+            favorite_genres: Vec::new(),
+            theme_mode: ThemeMode::default(),
+            reader_prefs: ReaderPrefs::default(),
+            support_banner_dismissed: false,
+            media_mode: MediaMode::default(),
+            anime_theme: AnimeTheme::default(),
+            anime_provider: default_anime_provider(),
+            anime_variant: default_anime_variant(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnimePreferencesPayload {
+    pub media_mode: Option<MediaMode>,
+    pub anime_theme: Option<AnimeTheme>,
+    pub anime_provider: Option<String>,
+    pub anime_variant: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -166,6 +241,10 @@ pub struct InitialAppState {
     pub download_format: String,
     pub reader_prefs: ReaderPrefs,
     pub support_banner_dismissed: bool,
+    pub media_mode: MediaMode,
+    pub anime_theme: AnimeTheme,
+    pub anime_provider: String,
+    pub anime_variant: String,
     pub library: LibraryDetection,
 }
 
@@ -610,6 +689,35 @@ impl AppState {
 
         Ok(build_initial_state(&inner))
     }
+
+    pub fn set_anime_preferences(&self, payload: AnimePreferencesPayload) -> Result<InitialAppState, String> {
+        let mut inner = self.lock_inner()?;
+        let mut next_prefs = inner.prefs.clone();
+        if let Some(mode) = payload.media_mode {
+            next_prefs.media_mode = mode;
+        }
+        if let Some(theme) = payload.anime_theme {
+            next_prefs.anime_theme = theme;
+        }
+        if let Some(provider_raw) = payload.anime_provider {
+            let trimmed = provider_raw.trim().to_ascii_lowercase();
+            match trimmed.as_str() {
+                "animeav1" | "jkanime" => next_prefs.anime_provider = trimmed,
+                other => return Err(format!("Unsupported anime provider: '{other}'")),
+            }
+        }
+        if let Some(variant_raw) = payload.anime_variant {
+            let trimmed = variant_raw.trim().to_ascii_lowercase();
+            match trimmed.as_str() {
+                "sub" | "dub" => next_prefs.anime_variant = trimmed,
+                other => return Err(format!("Unsupported anime variant: '{other}'")),
+            }
+        }
+        save_prefs_in_dir(&inner.config_dir, &next_prefs)?;
+        inner.prefs = next_prefs;
+
+        Ok(build_initial_state(&inner))
+    }
 }
 
 pub fn recommended_provider_for_language(lang: UiLanguage) -> MangaProviders {
@@ -870,6 +978,10 @@ fn build_initial_state(inner: &AppStateInner) -> InitialAppState {
         download_format: download_type_toml_value(active_download_type()).to_string(),
         reader_prefs: inner.prefs.reader_prefs.clone(),
         support_banner_dismissed: inner.prefs.support_banner_dismissed,
+        media_mode: inner.prefs.media_mode,
+        anime_theme: inner.prefs.anime_theme,
+        anime_provider: inner.prefs.anime_provider.clone(),
+        anime_variant: inner.prefs.anime_variant.clone(),
         library,
     }
 }

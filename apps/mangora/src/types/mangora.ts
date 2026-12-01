@@ -1,5 +1,13 @@
 export type ThemeMode = "paper" | "ink";
 
+export type MediaMode = "manga" | "anime";
+
+export type AnimeTheme = "edgerunners" | "sakura";
+
+export type AnimeProviderId = "animeav1" | "jkanime";
+
+export type AnimeVariantId = "sub" | "dub";
+
 export type UiLanguage = "es" | "en";
 
 export type NavSection = "home" | "explore" | "downloads" | "settings" | "support";
@@ -64,6 +72,10 @@ export interface InitialAppState {
   downloadFormat: DownloadFormat;
   readerPrefs: ReaderPrefs;
   supportBannerDismissed: boolean;
+  mediaMode: MediaMode;
+  animeTheme: AnimeTheme;
+  animeProvider: AnimeProviderId | string;
+  animeVariant: AnimeVariantId | string;
   library: LibraryDetection;
 }
 
@@ -532,6 +544,205 @@ export interface PortableBackupImportResultDto {
   totalFavorites: number;
   appState: InitialAppState;
   library: LibraryOverview;
+}
+
+export interface AnimeSelection {
+  provider: string;
+  slug: string;
+  title: string;
+  coverUrl?: string | null;
+}
+
+export interface AnimeLibraryItemDto {
+  slug: string;
+  title: string;
+  provider: string;
+  providerLabel: string;
+  coverUrl: string | null;
+  status: string | null;
+  isFavorite: boolean;
+  lastWatchedAt: string | null;
+  lastEpisodeNumber: string | null;
+  progressSeconds: number;
+  durationSeconds: number;
+  watchedEpisodesCount: number;
+}
+
+export interface AnimeOverviewDto {
+  continueWatching: AnimeLibraryItemDto[];
+  favorites: AnimeLibraryItemDto[];
+  recentHistory: AnimeLibraryItemDto[];
+  totalFavorites: number;
+  totalWatchedEpisodes: number;
+}
+
+export interface AnimeSummaryDto {
+  id: string;
+  slug: string;
+  title: string;
+  synopsis: string | null;
+  coverUrl: string | null;
+  animeType: string;
+  status: string;
+  provider: string;
+  providerLabel: string;
+  isFavorite: boolean;
+}
+
+export interface AnimeRecentEpisodeDto {
+  animeId: string;
+  slug: string;
+  animeTitle: string;
+  episodeNumber: string;
+  airedLabel: string | null;
+  coverUrl: string | null;
+  provider: string;
+  providerLabel: string;
+  isFavorite: boolean;
+}
+
+export interface AnimeHomeFeedDto {
+  provider: string;
+  providerLabel: string;
+  recentEpisodes: AnimeRecentEpisodeDto[];
+  recommendations: AnimeSummaryDto[];
+}
+
+export interface AnimeSearchResultDto {
+  provider: string;
+  items: AnimeSummaryDto[];
+  currentPage: number;
+  totalPages: number;
+  totalRecords: number | null;
+}
+
+export interface AnimeEpisodeDto {
+  id: string | null;
+  number: string;
+  title: string | null;
+  thumbnailUrl: string | null;
+  airedAt: string | null;
+  isWatched: boolean;
+  progressSeconds: number;
+  durationSeconds: number;
+}
+
+export interface AnimeDetailsDto {
+  id: string;
+  slug: string;
+  title: string;
+  synopsis: string;
+  coverUrl: string | null;
+  genres: string[];
+  status: string;
+  animeType: string;
+  score: number | null;
+  malId: number | null;
+  episodesCount: number | null;
+  provider: string;
+  providerLabel: string;
+  isFavorite: boolean;
+  watchedCount: number;
+  nextEpisodeNumber: string | null;
+  episodes: AnimeEpisodeDto[];
+}
+
+export interface ToggleAnimeFavoritePayload {
+  provider: string;
+  slug: string;
+  title: string;
+  coverUrl?: string | null;
+  status?: string | null;
+}
+
+export interface ToggleAnimeFavoriteResult {
+  isFavorite: boolean;
+  overview: AnimeOverviewDto;
+}
+
+export interface ToggleAnimeEpisodeWatchedPayload {
+  provider: string;
+  slug: string;
+  title: string;
+  coverUrl?: string | null;
+  status?: string | null;
+  episodeNumber: string;
+  episodeId?: string | null;
+  watched?: boolean | null;
+}
+
+export interface ToggleAnimeEpisodeWatchedResult {
+  isWatched: boolean;
+  overview: AnimeOverviewDto;
+}
+
+export interface StartAnimePlaybackRequest {
+  provider: string;
+  slug: string;
+  episodeNumber?: string | null;
+  preferredVariant?: string | null;
+  title?: string;
+  coverUrl?: string | null;
+}
+
+export interface AnimeMirrorDto {
+  index: number;
+  name: string;
+  variant: string;
+}
+
+export interface AnimePlaybackEpisodeItem {
+  id: string | null;
+  number: string;
+  title: string | null;
+  thumbnail_url?: string | null;
+  aired_at?: string | null;
+}
+
+export interface AnimePlaybackProgressItem {
+  position_seconds: number;
+  duration_seconds: number;
+}
+
+export interface AnimePlaybackSnapshotDto {
+  title: string;
+  slug: string;
+  coverUrl: string | null;
+  synopsis: string;
+  genres: string[];
+  status: string;
+  animeType: string;
+  score: number | null;
+  ownerProvider: string;
+  sourceProvider: string;
+  sourceProviderLabel: string;
+  episodeIndex: number;
+  episodeNumber: string;
+  episodes: AnimePlaybackEpisodeItem[];
+  mirrors: AnimeMirrorDto[];
+  mirrorIndex: number;
+  generation: number;
+  kind: "Hls" | "Mp4" | string;
+  streamUrl: string;
+  watchUrl: string;
+  hlsScriptUrl: string;
+  positionSeconds: number;
+  durationSeconds: number;
+  allProgress: Record<string, AnimePlaybackProgressItem>;
+}
+
+export interface SaveAnimeProgressPayload {
+  generation: number;
+  episodeNumber: string;
+  positionSeconds: number;
+  durationSeconds: number;
+}
+
+export interface AnimePreferencesPayload {
+  mediaMode?: MediaMode;
+  animeTheme?: AnimeTheme;
+  animeProvider?: string;
+  animeVariant?: string;
 }
 
 export function libraryKey(mangaId: string, provider: string): string {

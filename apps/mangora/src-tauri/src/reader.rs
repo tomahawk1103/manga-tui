@@ -626,6 +626,32 @@ fn plain_error_response(status: tauri::http::StatusCode, message: &str) -> tauri
         .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
 }
 
+async fn load_anime_cover_image_bytes(provider_raw: &str, target_url: &str) -> Option<(Vec<u8>, &'static str)> {
+    let referer = match provider_raw.trim().to_ascii_lowercase().as_str() {
+        "animeav1" => "https://animeav1.com/",
+        "jkanime" => "https://jkanime.net/",
+        _ => return None,
+    };
+    let client = anime_core::build_default_http_client().ok()?;
+    let response = client
+        .get(target_url)
+        .header(reqwest::header::REFERER, referer)
+        .timeout(Duration::from_secs(12))
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let bytes = response.bytes().await.ok()?;
+    if bytes.is_empty() {
+        return None;
+    }
+    let raw = bytes.to_vec();
+    let mime = detect_image_mime(&raw, target_url);
+    Some((raw, mime))
+}
+
 async fn load_cover_image_bytes(
     provider: MangaProviders,
     target_url: &str,
@@ -690,9 +716,18 @@ pub fn handle_mangora_protocol_request<R: Runtime>(
     }
 
     if let Some((provider_raw, target_url)) = parse_cover_route(&raw_path) {
+        let provider_key = provider_raw.trim().to_ascii_lowercase();
         let provider = MangaProviders::from_str(&provider_raw).unwrap_or(MangaProviders::Mangadex);
         tauri::async_runtime::spawn(async move {
-            match load_cover_image_bytes(provider, &target_url).await {
+            let result = if matches!(provider_key.as_str(), "animeav1" | "jkanime") {
+                match load_anime_cover_image_bytes(&provider_key, &target_url).await {
+                    Some(ok) => Ok(ok),
+                    None => load_cover_image_bytes(provider, &target_url).await,
+                }
+            } else {
+                load_cover_image_bytes(provider, &target_url).await
+            };
+            match result {
                 Ok((bytes, mime)) => {
                     let response = tauri::http::Response::builder()
                         .status(tauri::http::StatusCode::OK)

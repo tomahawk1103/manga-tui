@@ -4,6 +4,83 @@ import type {
   ReaderBackgroundSpec,
   UiLanguage,
 } from "./types";
+import type { AnimeTheme, MediaMode } from "../../types/mangora";
+
+export interface AnimeThemeSpec {
+  id: AnimeTheme;
+  name_es: string;
+  name_en: string;
+  description_es: string;
+  description_en: string;
+  is_dark: boolean;
+  paper: string;
+  surface: string;
+  surface_elevated: string;
+  ink: string;
+  red: string;
+  red_hover: string;
+  red_text: string;
+  muted: string;
+  line: string;
+  focus: string;
+  bar_bg: string;
+  bar_fg: string;
+  bar_accent: string;
+  shadow_color: string;
+  accent_secondary: string;
+  accent_tertiary: string;
+}
+
+export const ANIME_THEME_SPECS: Record<AnimeTheme, AnimeThemeSpec> = {
+  edgerunners: {
+    id: "edgerunners",
+    name_es: "Edgerunners · Cyber Neon",
+    name_en: "Edgerunners · Cyber Neon",
+    description_es: "Estética nocturna de Night City: fondo obsidiana, amarillo neón, magenta eléctrico y HUD cian.",
+    description_en: "Night City cyber broadcast: obsidian canvas, acid yellow, electric magenta, and cyan HUD.",
+    is_dark: true,
+    paper: "#090a10",
+    surface: "#121521",
+    surface_elevated: "#181d2e",
+    ink: "#eef2ff",
+    red: "#ff2a6d",
+    red_hover: "#e11d5c",
+    red_text: "#fcee0a",
+    muted: "#9aa5ce",
+    line: "#28304a",
+    focus: "#00f0ff",
+    bar_bg: "#05060a",
+    bar_fg: "#fcee0a",
+    bar_accent: "#00f0ff",
+    shadow_color: "#00f0ff",
+    accent_secondary: "#fcee0a",
+    accent_tertiary: "#00f0ff",
+  },
+  sakura: {
+    id: "sakura",
+    name_es: "Sakura · Cerezos en Flor",
+    name_en: "Sakura · Cherry Blossom",
+    description_es: "Paisaje japonés diurno: marfil rosado, cerezos en flor, tinta sumi-ciruela y brisa hanami.",
+    description_en: "Daytime Japanese landscape: blossom ivory, drifting sakura petals, and sumi-plum ink.",
+    is_dark: false,
+    paper: "#fff8f9",
+    surface: "#fceef2",
+    surface_elevated: "#ffffff",
+    ink: "#2a1521",
+    red: "#db2777",
+    red_hover: "#be185d",
+    red_text: "#be185d",
+    muted: "#6d4c5d",
+    line: "#ecc8d5",
+    focus: "#e11d48",
+    bar_bg: "#2a1521",
+    bar_fg: "#fff8f9",
+    bar_accent: "#f9a8d4",
+    shadow_color: "#f472b6",
+    accent_secondary: "#f472b6",
+    accent_tertiary: "#be185d",
+  },
+};
 
 export const DEFAULT_APPEARANCE_CONFIG: MangoraAppearanceConfig = {
   palette: "classic_paper",
@@ -204,18 +281,24 @@ export function applyAppearanceToDocument(
   config: MangoraAppearanceConfig,
   target?: HTMLElement | null,
   catalog: PaletteSpec[] = BUILTIN_PALETTES,
+  forceApply = false,
 ): void {
   const el = target ?? (typeof document !== "undefined" ? document.documentElement : null);
   if (!el) return;
 
-  const spec = getPaletteSpec(config.palette, catalog);
-  el.dataset.theme = spec.is_dark ? "ink" : "paper";
-  el.dataset.mangoraPalette = config.palette;
   el.dataset.mangoraLibraryDensity = config.library_density;
   el.dataset.mangoraExploreDensity = config.explore_density;
   el.dataset.mangoraLibraryView = config.library_view_mode;
   el.dataset.mangoraReaderBg = config.reader_background;
   el.dataset.mangoraScreentone = config.show_screentone_accents ? "true" : "false";
+
+  if (!forceApply && el.dataset.mangoraMode === "anime") {
+    return;
+  }
+
+  const spec = getPaletteSpec(config.palette, catalog);
+  el.dataset.theme = spec.is_dark ? "ink" : "paper";
+  el.dataset.mangoraPalette = config.palette;
 
   el.style.setProperty("--paper", spec.paper);
   el.style.setProperty("--surface", spec.surface);
@@ -231,8 +314,60 @@ export function applyAppearanceToDocument(
   el.style.setProperty("--reader-bar-fg", spec.reader_bar_fg);
   el.style.setProperty("--bar-bg", spec.reader_bar_bg);
   el.style.setProperty("--bar-fg", spec.reader_bar_fg);
+  el.style.setProperty("--bar-accent", "#ff8a76");
   el.style.setProperty("--shadow-color", spec.is_dark ? "#000000" : spec.ink);
   el.style.setProperty("--button-fg", spec.is_dark ? spec.paper : "#ffffff");
+  el.style.removeProperty("--anime-accent-secondary");
+  el.style.removeProperty("--anime-accent-tertiary");
+  el.style.colorScheme = spec.is_dark ? "dark" : "light";
+
+  if (typeof document !== "undefined") {
+    const metaThemeColor = document.querySelector('meta[name="theme-color"]');
+    if (metaThemeColor) {
+      metaThemeColor.setAttribute("content", spec.paper);
+    }
+  }
+}
+
+export function applyMediaModeToDocument(
+  mediaMode: MediaMode,
+  animeTheme: AnimeTheme,
+  mangaConfig: MangoraAppearanceConfig,
+  mangaCatalog: PaletteSpec[] = BUILTIN_PALETTES,
+  target?: HTMLElement | null,
+): void {
+  const el = target ?? (typeof document !== "undefined" ? document.documentElement : null);
+  if (!el) return;
+
+  el.dataset.mangoraMode = mediaMode;
+  el.dataset.animeTheme = animeTheme;
+
+  if (mediaMode === "manga") {
+    applyAppearanceToDocument(mangaConfig, el, mangaCatalog, true);
+    return;
+  }
+
+  const spec = ANIME_THEME_SPECS[animeTheme] ?? ANIME_THEME_SPECS.edgerunners;
+  el.dataset.theme = spec.is_dark ? "ink" : "paper";
+  el.style.setProperty("--paper", spec.paper);
+  el.style.setProperty("--surface", spec.surface);
+  el.style.setProperty("--surface-elevated", spec.surface_elevated);
+  el.style.setProperty("--ink", spec.ink);
+  el.style.setProperty("--red", spec.red);
+  el.style.setProperty("--red-hover", spec.red_hover);
+  el.style.setProperty("--red-text", spec.red_text);
+  el.style.setProperty("--muted", spec.muted);
+  el.style.setProperty("--line", spec.line);
+  el.style.setProperty("--focus-ring", spec.focus);
+  el.style.setProperty("--reader-bar-bg", spec.bar_bg);
+  el.style.setProperty("--reader-bar-fg", spec.bar_fg);
+  el.style.setProperty("--bar-bg", spec.bar_bg);
+  el.style.setProperty("--bar-fg", spec.bar_fg);
+  el.style.setProperty("--bar-accent", spec.bar_accent);
+  el.style.setProperty("--shadow-color", spec.shadow_color);
+  el.style.setProperty("--button-fg", "#ffffff");
+  el.style.setProperty("--anime-accent-secondary", spec.accent_secondary);
+  el.style.setProperty("--anime-accent-tertiary", spec.accent_tertiary);
   el.style.colorScheme = spec.is_dark ? "dark" : "light";
 
   if (typeof document !== "undefined") {

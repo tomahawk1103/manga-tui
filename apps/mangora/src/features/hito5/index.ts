@@ -2,15 +2,17 @@ import "./palettes.css";
 
 export * from "./types";
 export {
+  ANIME_THEME_SPECS,
   BUILTIN_PALETTES,
   BUILTIN_READER_BACKGROUNDS,
   DEFAULT_APPEARANCE_CONFIG,
   applyAppearanceToDocument,
+  applyMediaModeToDocument,
   getHito5Labels,
   getPaletteSpec,
   getReaderBackgroundClass,
 } from "./palettes";
-export type { Hito5Labels } from "./palettes";
+export type { AnimeThemeSpec, Hito5Labels } from "./palettes";
 export { createHito5Bridge, defaultHito5Bridge } from "./bridge";
 export type { Hito5Bridge, TauriInvokeFn } from "./bridge";
 export { sortExploreItems, sortLibraryItems } from "./sorting";

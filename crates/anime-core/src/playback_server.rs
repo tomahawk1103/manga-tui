@@ -207,8 +207,59 @@ impl AnimePlaybackServer {
         Self { session, task }
     }
 
+    pub fn base_url(&self) -> String {
+        format!("http://{}", self.session.address)
+    }
+
+    pub fn token(&self) -> &str {
+        &self.session.token
+    }
+
+    pub fn hls_script_url(&self) -> String {
+        format!("http://{}/assets/{}/hls.min.js", self.session.address, self.session.token)
+    }
+
     pub fn watch_url(&self) -> String {
         format!("http://{}/watch/{}", self.session.address, self.session.token)
+    }
+
+    pub async fn state_json(&self) -> serde_json::Value {
+        let mut value = self.session.snapshot_json().await;
+        if let Some(obj) = value.as_object_mut() {
+            let base_url = self.base_url();
+            let stream_path = obj.get("stream").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+            obj.insert("base_url".into(), serde_json::Value::String(base_url.clone()));
+            obj.insert("watch_url".into(), serde_json::Value::String(self.watch_url()));
+            obj.insert("hls_script_url".into(), serde_json::Value::String(self.hls_script_url()));
+            obj.insert("stream_url".into(), serde_json::Value::String(format!("{base_url}{stream_path}")));
+        }
+        value
+    }
+
+    pub async fn select_episode(&self, episode: usize) -> Result<serde_json::Value, AnimeError> {
+        self.session.switch_episode(episode).await.map_err(status_to_anime_error)?;
+        Ok(self.state_json().await)
+    }
+
+    pub async fn select_mirror(&self, generation: u64, mirror: usize) -> Result<serde_json::Value, AnimeError> {
+        self.session.switch_mirror(generation, mirror).await.map_err(status_to_anime_error)?;
+        Ok(self.state_json().await)
+    }
+
+    pub async fn record_progress(
+        &self,
+        generation: u64,
+        episode_number: &str,
+        progress: PlaybackProgress,
+    ) -> Result<(), AnimeError> {
+        self.session
+            .save_progress_internal(ProgressUpdate {
+                generation,
+                episode_number: episode_number.to_string(),
+                progress,
+            })
+            .await
+            .map_err(status_to_anime_error)
     }
 
     pub fn open_web(&self) -> io::Result<()> {
@@ -290,7 +341,7 @@ impl Session {
         format!("/stream/{}/{file}?g={}", self.token, active.generation)
     }
 
-    async fn snapshot(&self) -> Reply {
+    async fn snapshot_json(&self) -> serde_json::Value {
         let active = self.active.read().await;
         let mirrors: Vec<_> = active
             .mirrors
@@ -300,7 +351,7 @@ impl Session {
         let all_progress: HashMap<String, &PlaybackProgress> =
             active.progress.iter().map(|(idx, p)| (idx.to_string(), p)).collect();
         let cover = self.cover_url.as_ref().map(|_| format!("/assets/{}/cover", self.token));
-        json_reply(&serde_json::json!({
+        serde_json::json!({
             "title": self.title,
             "cover_url": self.cover_url,
             "cover": cover,
@@ -319,7 +370,11 @@ impl Session {
             "stream": self.stream_path(&active),
             "progress": active.progress.get(&active.episode).cloned().unwrap_or_default(),
             "all_progress": all_progress,
-        }))
+        })
+    }
+
+    async fn snapshot(&self) -> Reply {
+        json_reply(&self.snapshot_json().await)
     }
 
     async fn cover(&self) -> Reply {
@@ -366,6 +421,9 @@ impl Session {
             return empty(StatusCode::MISDIRECTED_REQUEST);
         }
 
+        let path = request.uri().path();
+        let is_media_or_asset = path.starts_with("/stream/") || path.starts_with("/proxy/") || path.starts_with("/assets/");
+
         let mut response = self.route(request).await;
         let headers = response.headers_mut();
         headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
@@ -375,6 +433,15 @@ impl Session {
             header::CONTENT_SECURITY_POLICY,
             "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'".parse().unwrap(),
         );
+        if is_media_or_asset {
+            headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*".parse().unwrap());
+            headers.insert(header::ACCESS_CONTROL_ALLOW_METHODS, "GET, HEAD, OPTIONS".parse().unwrap());
+            headers.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, "Range, Content-Type".parse().unwrap());
+            headers.insert(
+                header::ACCESS_CONTROL_EXPOSE_HEADERS,
+                "Content-Length, Content-Range, Accept-Ranges, Content-Type".parse().unwrap(),
+            );
+        }
         response
     }
 
@@ -388,6 +455,10 @@ impl Session {
         let file = parts.next();
         if parts.next().is_some() {
             return empty(StatusCode::NOT_FOUND);
+        }
+
+        if request.method() == Method::OPTIONS && matches!(route, "stream" | "proxy" | "assets") {
+            return empty(StatusCode::NO_CONTENT);
         }
 
         match (request.method(), route, file) {
@@ -428,6 +499,78 @@ impl Session {
         }
     }
 
+    async fn switch_episode(&self, episode: usize) -> Result<(), StatusCode> {
+        let Some(selected) = self.episodes.get(episode) else {
+            return Err(StatusCode::BAD_REQUEST);
+        };
+        let _switch = self.switch.lock().await;
+        if self.active.read().await.episode == episode {
+            return Ok(());
+        }
+
+        let Ok(mut mirrors) = (self.load_mirrors)(selected.number.clone()).await else {
+            return Err(StatusCode::BAD_GATEWAY);
+        };
+        mirrors.retain(|mirror| self.extractor.supports_mirror(mirror));
+        mirrors.sort_by_key(|mirror| mirror.variant != self.preferred_variant);
+        let Ok((mirror, stream)) = select_source(&self.extractor, &self.client, &mirrors).await else {
+            return Err(StatusCode::BAD_GATEWAY);
+        };
+        let mut active = self.active.write().await;
+        active.episode = episode;
+        active.mirrors = mirrors;
+        active.mirror = mirror;
+        active.stream = stream;
+        active.generation += 1;
+        Ok(())
+    }
+
+    async fn switch_mirror(&self, generation: u64, mirror: usize) -> Result<(), StatusCode> {
+        let _switch = self.switch.lock().await;
+        let active = self.active.read().await;
+        if generation != active.generation {
+            return Err(StatusCode::CONFLICT);
+        }
+        let Some(selected) = active.mirrors.get(mirror).cloned() else {
+            return Err(StatusCode::BAD_REQUEST);
+        };
+        drop(active);
+        let result = resolve_source(&self.extractor, &self.client, &selected).await;
+        let Ok(stream) = result else {
+            return Err(StatusCode::BAD_GATEWAY);
+        };
+        let mut active = self.active.write().await;
+        active.mirror = mirror;
+        active.stream = Arc::new(stream);
+        active.generation += 1;
+        Ok(())
+    }
+
+    async fn save_progress_internal(&self, update: ProgressUpdate) -> Result<(), StatusCode> {
+        let mut active = self.active.write().await;
+        let episode = active.episode;
+        if update.generation != active.generation || update.episode_number != self.episodes[episode].number {
+            return Err(StatusCode::CONFLICT);
+        }
+        let progress = update.progress;
+        if progress.duration_seconds <= 0.0
+            || progress.position_seconds < 0.0
+            || progress.position_seconds > progress.duration_seconds
+        {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        active.progress.insert(episode, progress.clone());
+        if let Some(history) = self.history.clone() {
+            let episode = self.episodes[episode].clone();
+            let persisted = tokio::task::spawn_blocking(move || history.save(&episode, &progress)).await;
+            if !matches!(persisted, Ok(Ok(()))) {
+                log::warn!("Could not save anime playback progress: {persisted:?}");
+                return Err(StatusCode::INTERNAL_SERVER_ERROR);
+            }
+        }
+        Ok(())
+    }
+
     async fn update(&self, action: String, request: Request<Incoming>) -> Reply {
         let origin = format!("http://{}", self.address);
         let headers = request.headers();
@@ -452,81 +595,42 @@ impl Session {
                 let Ok(EpisodeChoice { episode }) = serde_json::from_slice(&bytes) else {
                     return empty(StatusCode::BAD_REQUEST);
                 };
-                let Some(selected) = self.episodes.get(episode) else {
-                    return empty(StatusCode::BAD_REQUEST);
-                };
-                let _switch = self.switch.lock().await;
-                if self.active.read().await.episode == episode {
-                    return self.snapshot().await;
+                if let Err(status) = self.switch_episode(episode).await {
+                    return empty(status);
                 }
-
-                let Ok(mut mirrors) = (self.load_mirrors)(selected.number.clone()).await else {
-                    return empty(StatusCode::BAD_GATEWAY);
-                };
-                mirrors.retain(|mirror| self.extractor.supports_mirror(mirror));
-                mirrors.sort_by_key(|mirror| mirror.variant != self.preferred_variant);
-                let Ok((mirror, stream)) = select_source(&self.extractor, &self.client, &mirrors).await else {
-                    return empty(StatusCode::BAD_GATEWAY);
-                };
-                let mut active = self.active.write().await;
-                active.episode = episode;
-                active.mirrors = mirrors;
-                active.mirror = mirror;
-                active.stream = stream;
-                active.generation += 1;
             },
             "mirror" => {
                 let Ok(MirrorChoice { generation, mirror }) = serde_json::from_slice(&bytes) else {
                     return empty(StatusCode::BAD_REQUEST);
                 };
-                let _switch = self.switch.lock().await;
-                let active = self.active.read().await;
-                if generation != active.generation {
-                    return empty(StatusCode::CONFLICT);
+                if let Err(status) = self.switch_mirror(generation, mirror).await {
+                    return empty(status);
                 }
-                let Some(selected) = active.mirrors.get(mirror).cloned() else {
-                    return empty(StatusCode::BAD_REQUEST);
-                };
-                drop(active);
-                let result = resolve_source(&self.extractor, &self.client, &selected).await;
-                let Ok(stream) = result else {
-                    return empty(StatusCode::BAD_GATEWAY);
-                };
-                let mut active = self.active.write().await;
-                active.mirror = mirror;
-                active.stream = Arc::new(stream);
-                active.generation += 1;
             },
             "progress" => {
                 let Ok(update) = serde_json::from_slice::<ProgressUpdate>(&bytes) else {
                     return empty(StatusCode::BAD_REQUEST);
                 };
-                let mut active = self.active.write().await;
-                let episode = active.episode;
-                if update.generation != active.generation || update.episode_number != self.episodes[episode].number {
-                    return empty(StatusCode::CONFLICT);
-                }
-                let progress = update.progress;
-                if progress.duration_seconds <= 0.0
-                    || progress.position_seconds < 0.0
-                    || progress.position_seconds > progress.duration_seconds
-                {
-                    return empty(StatusCode::BAD_REQUEST);
-                }
-                active.progress.insert(episode, progress.clone());
-                if let Some(history) = self.history.clone() {
-                    let episode = self.episodes[episode].clone();
-                    let persisted = tokio::task::spawn_blocking(move || history.save(&episode, &progress)).await;
-                    if !matches!(persisted, Ok(Ok(()))) {
-                        log::warn!("Could not save anime playback progress: {persisted:?}");
-                        return empty(StatusCode::INTERNAL_SERVER_ERROR);
-                    }
-                }
-                return empty(StatusCode::NO_CONTENT);
+                return match self.save_progress_internal(update).await {
+                    Ok(()) => empty(StatusCode::NO_CONTENT),
+                    Err(status) => empty(status),
+                };
             },
             _ => return empty(StatusCode::NOT_FOUND),
         }
         self.snapshot().await
+    }
+}
+
+fn status_to_anime_error(status: StatusCode) -> AnimeError {
+    match status {
+        StatusCode::BAD_REQUEST => AnimeError::InvalidInput("Invalid episode, mirror, or playback progress payload".into()),
+        StatusCode::CONFLICT => AnimeError::InvalidInput("Playback generation mismatch; refresh player state".into()),
+        StatusCode::BAD_GATEWAY => AnimeError::ExtractionFailed("Could not resolve mirror stream for selection".into()),
+        other => AnimeError::Http {
+            status: Some(other.as_u16()),
+            message: other.canonical_reason().unwrap_or("Playback server error").to_string(),
+        },
     }
 }
 

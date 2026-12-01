@@ -4,7 +4,7 @@ import { FeedbackModal } from "./components/FeedbackModal";
 import { OnboardingWizard } from "./components/OnboardingWizard";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
-import { useMangoraAppearance } from "./features/hito5";
+import { applyMediaModeToDocument, useMangoraAppearance } from "./features/hito5";
 import { getTranslations, normalizeTagInput } from "./lib/i18n";
 import { useScreenWakeLock } from "./lib/mobilePlatform";
 import {
@@ -13,6 +13,7 @@ import {
   defaultBrowserIntegrationsOverview,
   dismissSupportBanner,
   enqueueChaptersDownload,
+  getAnimeOverview,
   getDownloadQueueSnapshot,
   getEmergencyWebInitialState,
   getInitialState,
@@ -27,6 +28,7 @@ import {
   resetWebLocalDatabase,
   saveOnboardingPreferences,
   saveReaderPrefs,
+  setAnimePreferences,
   setDefaultProvider,
   setDownloadFormat,
   setFavoriteGenres,
@@ -34,10 +36,15 @@ import {
   setUiLanguage,
   subscribeDownloadChapterFinished,
   subscribeDownloadQueue,
+  toggleAnimeFavorite,
   toggleChapterRead,
   toggleLibraryFavorite,
 } from "./lib/tauri";
 import {
+  type AnimeOverviewDto,
+  type AnimePreferencesPayload,
+  type AnimeSelection,
+  type AnimeTheme,
   type DownloadFormat,
   type DownloadQueueAction,
   type DownloadQueueSnapshot,
@@ -45,17 +52,24 @@ import {
   type InitialAppState,
   type IntegrationsOverviewDto,
   type LibraryOverview,
+  type MediaMode,
   type NavSection,
   type OfflineSeriesItem,
   type OpenReaderChapterRequest,
   type ReaderPrefs,
   type SeriesSelection,
+  type StartAnimePlaybackRequest,
   type ThemeMode,
+  type ToggleAnimeFavoritePayload,
   type ToggleChapterReadPayload,
   type ToggleFavoritePayload,
   libraryKey,
 } from "./types/mangora";
 import { detectWorkerCapabilities } from "./web/catalog";
+import { AnimeDetailView } from "./views/AnimeDetailView";
+import { AnimeExploreView } from "./views/AnimeExploreView";
+import { AnimeHomeView } from "./views/AnimeHomeView";
+import { AnimePlayerView } from "./views/AnimePlayerView";
 import { DownloadsView } from "./views/DownloadsView";
 import { ExploreView } from "./views/ExploreView";
 import { HomeView } from "./views/HomeView";
@@ -202,10 +216,14 @@ export function App() {
   const [appState, setAppState] = useState<InitialAppState | null>(null);
   const [libraryOverview, setLibraryOverview] = useState<LibraryOverview | null>(null);
   const [libraryLoading, setLibraryLoading] = useState(false);
+  const [animeOverview, setAnimeOverview] = useState<AnimeOverviewDto | null>(null);
+  const [animeOverviewLoading, setAnimeOverviewLoading] = useState(false);
   const [activeSection, setActiveSection] = useState<NavSection>("home");
   const [exploreTags, setExploreTags] = useState<string[]>([]);
   const [selectedSeries, setSelectedSeries] = useState<SeriesSelection | null>(null);
+  const [selectedAnime, setSelectedAnime] = useState<AnimeSelection | null>(null);
   const [readerTarget, setReaderTarget] = useState<OpenReaderChapterRequest | null>(null);
+  const [animePlayerRequest, setAnimePlayerRequest] = useState<StartAnimePlaybackRequest | null>(null);
   const [downloadQueue, setDownloadQueue] = useState<DownloadQueueSnapshot | null>(null);
   const [offlineSeries, setOfflineSeries] = useState<OfflineSeriesItem[]>([]);
   const [offlineLoading, setOfflineLoading] = useState(false);
@@ -226,7 +244,9 @@ export function App() {
   const backStateRef = useRef({
     feedbackOpen: false,
     hasReader: false,
+    hasAnimePlayer: false,
     hasSeries: false,
+    hasAnimeDetail: false,
     replayOnboarding: false,
     activeSection: "home" as NavSection,
   });
@@ -250,6 +270,18 @@ export function App() {
       setErrorMessage(err instanceof Error ? err.message : String(err));
     } finally {
       setLibraryLoading(false);
+    }
+  }, []);
+
+  const loadAnimeOverview = useCallback(async () => {
+    setAnimeOverviewLoading(true);
+    try {
+      const overview = await getAnimeOverview();
+      setAnimeOverview(overview);
+    } catch {
+      // Non-fatal if anime SQLite tables are empty
+    } finally {
+      setAnimeOverviewLoading(false);
     }
   }, []);
 
@@ -377,11 +409,16 @@ export function App() {
 
   useEffect(() => {
     if (appState?.onboardingCompleted && activeSection === "home") {
-      if (initialHomeLoadedRef.current) {
+      if (appState.mediaMode === "anime") {
+        void loadAnimeOverview();
+      } else if (initialHomeLoadedRef.current) {
         initialHomeLoadedRef.current = false;
       } else {
         void loadLibrary();
       }
+    }
+    if (appState?.onboardingCompleted && appState.mediaMode === "anime") {
+      void loadAnimeOverview();
     }
     if (appState?.onboardingCompleted && activeSection === "downloads") {
       void getDownloadQueueSnapshot().then(setDownloadQueue).catch(() => {});
@@ -473,23 +510,32 @@ export function App() {
   const activePaletteSpec = appearancePalettes.find((p) => p.id === appearanceConfig.palette);
   const effectiveThemeMode: ThemeMode = activePaletteSpec?.is_dark ? "ink" : "paper";
   const nextTheme: ThemeMode = effectiveThemeMode === "paper" ? "ink" : "paper";
+  const mediaMode: MediaMode = appState?.mediaMode ?? "manga";
+  const animeTheme: AnimeTheme = appState?.animeTheme ?? "edgerunners";
 
   useEffect(() => {
-    const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) {
-      meta.setAttribute("content", effectiveThemeMode === "ink" ? "#0c0c0b" : "#191918");
-    }
-  }, [effectiveThemeMode]);
+    applyMediaModeToDocument(mediaMode, animeTheme, appearanceConfig, appearancePalettes);
+  }, [mediaMode, animeTheme, appearanceConfig, appearancePalettes]);
 
   useEffect(() => {
     backStateRef.current = {
       feedbackOpen,
       hasReader: Boolean(readerTarget),
+      hasAnimePlayer: Boolean(animePlayerRequest),
       hasSeries: Boolean(selectedSeries),
+      hasAnimeDetail: Boolean(selectedAnime),
       replayOnboarding,
       activeSection,
     };
-  }, [feedbackOpen, readerTarget, selectedSeries, replayOnboarding, activeSection]);
+  }, [
+    feedbackOpen,
+    readerTarget,
+    animePlayerRequest,
+    selectedSeries,
+    selectedAnime,
+    replayOnboarding,
+    activeSection,
+  ]);
 
   useEffect(() => {
     if (!isTauriRuntime()) {
@@ -541,6 +587,10 @@ export function App() {
         setFeedbackOpen(false);
         return;
       }
+      if (current.hasAnimePlayer) {
+        setAnimePlayerRequest(null);
+        return;
+      }
       if (current.hasReader) {
         const handler = readerBackHandlerRef.current;
         if (handler) {
@@ -552,6 +602,10 @@ export function App() {
         } else {
           setReaderTarget(null);
         }
+        return;
+      }
+      if (current.hasAnimeDetail) {
+        setSelectedAnime(null);
         return;
       }
       if (current.hasSeries) {
@@ -854,12 +908,79 @@ export function App() {
     }
   };
 
+  const handleUpdateAnimePrefs = async (payload: AnimePreferencesPayload) => {
+    await runMutation(() => setAnimePreferences(payload), false);
+  };
+
+  const handleChangeMediaMode = async (mode: MediaMode) => {
+    if (mode === mediaMode) return;
+    setReaderTarget(null);
+    setAnimePlayerRequest(null);
+    setSelectedSeries(null);
+    setSelectedAnime(null);
+    if (mode === "anime" && activeSection === "downloads") {
+      setActiveSection("home");
+    }
+    await handleUpdateAnimePrefs({ mediaMode: mode });
+    if (mode === "anime") {
+      void loadAnimeOverview();
+    }
+  };
+
+  const handleChangeAnimeTheme = async (theme: AnimeTheme) => {
+    await handleUpdateAnimePrefs({ animeTheme: theme });
+    showToast(
+      theme === "edgerunners" ? "Edgerunners · Cyber Neon" : "Sakura · Cerezos en Flor",
+    );
+  };
+
+  const handleToggleAnimeFavorite = async (payload: ToggleAnimeFavoritePayload) => {
+    try {
+      const res = await toggleAnimeFavorite(payload);
+      setAnimeOverview(res.overview);
+      const isEn = appState.uiLanguage === "en";
+      showToast(
+        res.isFavorite
+          ? isEn
+            ? "Added to anime favorites"
+            : "Añadido a favoritos de anime"
+          : isEn
+            ? "Removed from anime favorites"
+            : "Quitado de favoritos de anime",
+      );
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const openAnime = (anime: AnimeSelection) => {
+    setErrorMessage(null);
+    if (!selectedAnime) {
+      pushBackGuard();
+    }
+    setSelectedAnime(anime);
+    mainRef.current?.scrollTo({ top: 0 });
+  };
+
+  const startAnimePlayer = (req: StartAnimePlaybackRequest) => {
+    if (!animePlayerRequest) {
+      pushBackGuard();
+    }
+    setAnimePlayerRequest(req);
+  };
+
+  const handleCloseAnimePlayer = () => {
+    setAnimePlayerRequest(null);
+    void loadAnimeOverview();
+  };
+
   const navigate = (section: NavSection) => {
-    if (section !== "home" && activeSection === "home" && !selectedSeries) {
+    if (section !== "home" && activeSection === "home" && !selectedSeries && !selectedAnime) {
       pushBackGuard();
     }
     setReaderTarget(null);
     setSelectedSeries(null);
+    setSelectedAnime(null);
     setNavigationTarget(null);
     setActiveSection(section);
     mainRef.current?.scrollTo({ top: 0, behavior: "smooth" });
@@ -872,6 +993,10 @@ export function App() {
         onSelectSection={navigate}
         themeMode={effectiveThemeMode}
         onToggleTheme={() => void handleSwitchThemeMode(nextTheme)}
+        mediaMode={mediaMode}
+        onChangeMediaMode={(mode) => void handleChangeMediaMode(mode)}
+        animeTheme={animeTheme}
+        onChangeAnimeTheme={(theme) => void handleChangeAnimeTheme(theme)}
         onOpenFeedback={openFeedback}
         onOpenWebsite={() => void openExternalSafe(resolvedSupportConfig.websiteUrl)}
         uiLanguage={appState.uiLanguage}
@@ -886,6 +1011,11 @@ export function App() {
           themeMode={effectiveThemeMode}
           activeProvider={appState.activeProvider}
           availableProviders={appState.availableProviders}
+          mediaMode={mediaMode}
+          animeTheme={animeTheme}
+          animeProvider={appState.animeProvider}
+          onChangeMediaMode={(mode) => void handleChangeMediaMode(mode)}
+          onChangeAnimeTheme={(theme) => void handleChangeAnimeTheme(theme)}
           onToggleTheme={() => void handleSwitchThemeMode(nextTheme)}
           onChangeLanguage={(lang) => void runMutation(() => setUiLanguage(lang), true)}
           onGoHome={() => navigate("home")}
@@ -902,7 +1032,7 @@ export function App() {
               </div>
             )}
 
-            {selectedSeries ? (
+            {mediaMode === "manga" && selectedSeries ? (
               <SeriesDetailView
                 selection={selectedSeries}
                 language={appState.uiLanguage}
@@ -928,54 +1058,100 @@ export function App() {
                   }
                 }}
               />
+            ) : mediaMode === "anime" && selectedAnime ? (
+              <AnimeDetailView
+                selection={selectedAnime}
+                language={appState.uiLanguage}
+                defaultVariant={appState.animeVariant}
+                onBack={() => setSelectedAnime(null)}
+                onStartPlayback={startAnimePlayer}
+                onOverviewRefresh={loadAnimeOverview}
+                onOpenExternal={openExternalSafe}
+                onNotify={showToast}
+              />
             ) : (
               <>
-                {activeSection === "home" && (
-                  <HomeView
-                    appState={appState}
-                    library={libraryOverview}
-                    libraryLoading={libraryLoading}
-                    isSaving={isSaving}
-                    favoriteKeys={favoriteKeys}
-                    metricsRefreshKey={downloadCompletedTick}
-                    onRefreshLibrary={loadLibrary}
-                    onToggleFavorite={handleToggleFavorite}
-                    onOpenSeries={openSeries}
-                    onSearch={() => {
-                      setSelectedSeries(null);
-                      setExploreTags([]);
-                      setNavigationTarget("search");
-                      navigate("explore");
-                    }}
-                    onRelaunchTour={startTourReplay}
-                    onOpenSupport={() => navigate("support")}
-                    onDismissSupportBanner={() => runMutation(() => dismissSupportBanner(), false)}
-                  />
-                )}
+                {activeSection === "home" &&
+                  (mediaMode === "anime" ? (
+                    <AnimeHomeView
+                      appState={appState}
+                      overview={animeOverview}
+                      overviewLoading={animeOverviewLoading}
+                      animeTheme={animeTheme}
+                      isTauri={isTauriRuntime()}
+                      onSelectTheme={(theme) => void handleChangeAnimeTheme(theme)}
+                      onSelectProvider={(provider) =>
+                        void handleUpdateAnimePrefs({ animeProvider: provider })
+                      }
+                      onRefreshOverview={loadAnimeOverview}
+                      onOpenAnime={openAnime}
+                      onStartPlayback={startAnimePlayer}
+                      onToggleFavorite={handleToggleAnimeFavorite}
+                      onExplore={() => {
+                        setSelectedAnime(null);
+                        setNavigationTarget("search");
+                        navigate("explore");
+                      }}
+                    />
+                  ) : (
+                    <HomeView
+                      appState={appState}
+                      library={libraryOverview}
+                      libraryLoading={libraryLoading}
+                      isSaving={isSaving}
+                      favoriteKeys={favoriteKeys}
+                      metricsRefreshKey={downloadCompletedTick}
+                      onRefreshLibrary={loadLibrary}
+                      onToggleFavorite={handleToggleFavorite}
+                      onOpenSeries={openSeries}
+                      onSearch={() => {
+                        setSelectedSeries(null);
+                        setExploreTags([]);
+                        setNavigationTarget("search");
+                        navigate("explore");
+                      }}
+                      onRelaunchTour={startTourReplay}
+                      onOpenSupport={() => navigate("support")}
+                      onDismissSupportBanner={() => runMutation(() => dismissSupportBanner(), false)}
+                    />
+                  ))}
 
-                {activeSection === "explore" && (
-                  <ExploreView
-                    appState={appState}
-                    isSaving={isSaving}
-                    focusSearch={navigationTarget === "search"}
-                    favoriteKeys={favoriteKeys}
-                    selectedTags={exploreTags}
-                    onSelectedTagsChange={setExploreTags}
-                    onToggleFavorite={handleToggleFavorite}
-                    onOpenSeries={openSeries}
-                    onOpenReader={openReader}
-                    onSelectProvider={(provider) =>
-                      runMutation(() => setDefaultProvider(provider), true)
-                    }
-                    onEditGenres={() => {
-                      setSelectedSeries(null);
-                      setNavigationTarget("genres");
-                      setActiveSection("settings");
-                    }}
-                  />
-                )}
+                {activeSection === "explore" &&
+                  (mediaMode === "anime" ? (
+                    <AnimeExploreView
+                      appState={appState}
+                      isTauri={isTauriRuntime()}
+                      focusSearch={navigationTarget === "search"}
+                      onSelectProvider={(provider) =>
+                        void handleUpdateAnimePrefs({ animeProvider: provider })
+                      }
+                      onOpenAnime={openAnime}
+                      onStartPlayback={startAnimePlayer}
+                      onToggleFavorite={handleToggleAnimeFavorite}
+                    />
+                  ) : (
+                    <ExploreView
+                      appState={appState}
+                      isSaving={isSaving}
+                      focusSearch={navigationTarget === "search"}
+                      favoriteKeys={favoriteKeys}
+                      selectedTags={exploreTags}
+                      onSelectedTagsChange={setExploreTags}
+                      onToggleFavorite={handleToggleFavorite}
+                      onOpenSeries={openSeries}
+                      onOpenReader={openReader}
+                      onSelectProvider={(provider) =>
+                        runMutation(() => setDefaultProvider(provider), true)
+                      }
+                      onEditGenres={() => {
+                        setSelectedSeries(null);
+                        setNavigationTarget("genres");
+                        setActiveSection("settings");
+                      }}
+                    />
+                  ))}
 
-                {activeSection === "downloads" && (
+                {activeSection === "downloads" && mediaMode === "manga" && (
                   <DownloadsView
                     appState={appState}
                     queue={downloadQueue}
@@ -1009,6 +1185,7 @@ export function App() {
                     onChangeProvider={(provider) =>
                       runMutation(() => setDefaultProvider(provider), true)
                     }
+                    onUpdateAnimePrefs={handleUpdateAnimePrefs}
                     onSaveGenres={(genres) => runMutation(() => setFavoriteGenres(genres), true)}
                     onRelaunchTour={startTourReplay}
                     onOpenDataFolder={async () => {
@@ -1061,6 +1238,7 @@ export function App() {
           onSelectSection={navigate}
           uiLanguage={appState.uiLanguage}
           activeDownloadCount={activeDownloadCount}
+          mediaMode={mediaMode}
         />
       </div>
 
@@ -1075,6 +1253,16 @@ export function App() {
           onRegisterBackHandler={(handler) => {
             readerBackHandlerRef.current = handler;
           }}
+        />
+      )}
+
+      {animePlayerRequest && (
+        <AnimePlayerView
+          request={animePlayerRequest}
+          language={appState.uiLanguage}
+          animeTheme={animeTheme}
+          onClose={handleCloseAnimePlayer}
+          onNotify={showToast}
         />
       )}
 
