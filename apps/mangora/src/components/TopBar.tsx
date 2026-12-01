@@ -8,6 +8,7 @@ import type {
   UiLanguage,
 } from "../types/mangora";
 import { getTranslations } from "../lib/i18n";
+import { MangaLofiControl } from "./MangaLofiControl";
 
 interface TopBarProps {
   activeSection: NavSection;
@@ -90,7 +91,7 @@ export function TopBar({
         </span>
       </div>
 
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
         {onChangeMediaMode && (
           <div
             role="group"
@@ -119,6 +120,8 @@ export function TopBar({
             </button>
           </div>
         )}
+
+        {!isAnime && <MangaLofiControl uiLanguage={uiLanguage} variant="topbar" />}
 
         <div
           role="group"

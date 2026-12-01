@@ -22,6 +22,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import { MangaLofiControl } from "../components/MangaLofiControl";
 import {
   getHito5Labels,
   getReaderBackgroundClass,
@@ -120,6 +121,7 @@ export function ReaderView({
   const [currentPage, setCurrentPage] = useState(0);
   const [hudVisible, setHudVisible] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [lofiMenuOpen, setLofiMenuOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [failedPages, setFailedPages] = useState<Record<number, number>>({});
@@ -400,6 +402,10 @@ export function ReaderView({
   useEffect(() => {
     if (!onRegisterBackHandler) return;
     onRegisterBackHandler(async () => {
+      if (lofiMenuOpen) {
+        setLofiMenuOpen(false);
+        return false;
+      }
       if (settingsOpen) {
         setSettingsOpen(false);
         return false;
@@ -408,7 +414,7 @@ export function ReaderView({
       return true;
     });
     return () => onRegisterBackHandler(null);
-  }, [onRegisterBackHandler, settingsOpen, handleClose]);
+  }, [onRegisterBackHandler, lofiMenuOpen, settingsOpen, handleClose]);
 
   // Desktop keyboard shortcuts
   useEffect(() => {
@@ -418,7 +424,9 @@ export function ReaderView({
       }
       if (event.key === "Escape") {
         event.preventDefault();
-        if (settingsOpen) {
+        if (lofiMenuOpen) {
+          setLofiMenuOpen(false);
+        } else if (settingsOpen) {
           setSettingsOpen(false);
         } else {
           void handleClose();
@@ -472,6 +480,7 @@ export function ReaderView({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    lofiMenuOpen,
     settingsOpen,
     handleClose,
     handleToggleFullscreen,
@@ -514,6 +523,7 @@ export function ReaderView({
     if (!prefs.pinToolbars) {
       setHudVisible((prev) => !prev);
       setSettingsOpen(false);
+      setLofiMenuOpen(false);
     }
   }, [prefs.pinToolbars]);
 
@@ -711,7 +721,13 @@ export function ReaderView({
         ? "bg-[#0e0e0d] text-[#f8f7f1]"
         : "bg-[var(--paper)] text-[var(--ink)]";
 
-  const showBars = hudVisible || prefs.pinToolbars || settingsOpen || isLoading || Boolean(loadError);
+  const showBars =
+    hudVisible ||
+    prefs.pinToolbars ||
+    settingsOpen ||
+    lofiMenuOpen ||
+    isLoading ||
+    Boolean(loadError);
 
   return (
     <div
@@ -763,9 +779,24 @@ export function ReaderView({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
+            <MangaLofiControl
+              uiLanguage={language}
+              variant="reader"
+              onOpenChange={(open) => {
+                setLofiMenuOpen(open);
+                if (open) setSettingsOpen(false);
+              }}
+            />
+
             <button
               type="button"
-              onClick={() => setSettingsOpen((prev) => !prev)}
+              onClick={() =>
+                setSettingsOpen((prev) => {
+                  const next = !prev;
+                  if (next) setLofiMenuOpen(false);
+                  return next;
+                })
+              }
               aria-expanded={settingsOpen}
               aria-label={t.settingsBtn}
               className={`inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 border-2 px-3 py-1.5 text-xs font-bold ${

@@ -417,9 +417,20 @@ body {
 .anime-backdrop--still .cyber-av,
 .anime-backdrop--still .cyber-scan { display: none; }
 
+/* ---- Manga Lo-Fi Equalizer Bars ---- */
+@keyframes lofi-eq-bounce {
+  0%, 100% { transform: scaleY(0.32); }
+  50% { transform: scaleY(1); }
+}
+.lofi-eq-bar {
+  transform-origin: bottom;
+  animation: lofi-eq-bounce 0.85s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .sakura-petal-fall, .sakura-petal-tumble, .cyber-rain, .cyber-mote, .cyber-flicker,
-  .cyber-av, .cyber-scan, .cyber-hud-spin, .cyber-hud-pulse, .cyber-moon-glow {
+  .cyber-av, .cyber-scan, .cyber-hud-spin, .cyber-hud-pulse, .cyber-moon-glow,
+  .lofi-eq-bar {
     animation: none !important;
   }
   .cyber-av, .cyber-scan { display: none; }

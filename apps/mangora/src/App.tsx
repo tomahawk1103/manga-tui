@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BottomNav } from "./components/BottomNav";
 import { FeedbackModal } from "./components/FeedbackModal";
+import { MangaLofiProvider } from "./components/MangaLofiContext";
 import { OnboardingWizard } from "./components/OnboardingWizard";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
@@ -987,7 +988,8 @@ export function App() {
   };
 
   return (
-    <div className="flex h-dvh overflow-hidden bg-[var(--paper)] text-[var(--ink)]">
+    <MangaLofiProvider mediaMode={mediaMode} suspendPlayback={Boolean(animePlayerRequest)}>
+      <div className="flex h-dvh overflow-hidden bg-[var(--paper)] text-[var(--ink)]">
       <Sidebar
         activeSection={activeSection}
         onSelectSection={navigate}
@@ -1283,7 +1285,8 @@ export function App() {
           ✓ {toastMessage}
         </div>
       )}
-    </div>
+      </div>
+    </MangaLofiProvider>
   );
 }
 
