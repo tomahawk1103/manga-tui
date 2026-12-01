@@ -58,7 +58,7 @@ export function AnimeHomeView({
   overview,
   overviewLoading,
   animeTheme,
-  isTauri,
+  isTauri: _isTauri,
   onSelectTheme,
   onSelectProvider,
   onRefreshOverview,
@@ -75,15 +75,6 @@ export function AnimeHomeView({
   const [activeTab, setActiveTab] = useState<HomeAnimeTab>("airing");
 
   const loadFeed = useCallback(async () => {
-    if (!isTauri) {
-      setFeed({
-        provider: activeProvider,
-        providerLabel: activeProvider === "jkanime" ? "JKAnime" : "AnimeAV1",
-        recentEpisodes: [],
-        recommendations: [],
-      });
-      return;
-    }
     setFeedLoading(true);
     setFeedError(null);
     try {
@@ -94,7 +85,7 @@ export function AnimeHomeView({
     } finally {
       setFeedLoading(false);
     }
-  }, [activeProvider, isTauri]);
+  }, [activeProvider]);
 
   useEffect(() => {
     void loadFeed();
@@ -337,13 +328,7 @@ export function AnimeHomeView({
                     <div>
                       <div className="font-display text-2xl text-[var(--ink)]">MANGORA // ANIME</div>
                       <div className="font-mono-editorial text-xs text-[var(--muted)]">
-                        {isTauri
-                          ? isEn
-                            ? "Ready to stream"
-                            : "Listo para emitir"
-                          : isEn
-                            ? "Desktop / Android native mode required for video proxy"
-                            : "Usa la app nativa Desktop/Android para streaming local"}
+                        {isEn ? "Ready to stream" : "Listo para emitir"}
                       </div>
                     </div>
                   </div>
@@ -384,14 +369,6 @@ export function AnimeHomeView({
           </div>
         </div>
       </section>
-
-      {!isTauri && (
-        <div className="editorial-callout px-4 py-3 font-mono-editorial text-xs text-[var(--ink)]">
-          {isEn
-            ? "Web preview mode: Anime catalog scraping and local HLS playback proxy run inside the native Mangora Desktop / Android app."
-            : "Modo preview web: la extracción de episodios y el proxy HLS local funcionan en la aplicación nativa de Mangora (Windows / Linux / macOS / Android)."}
-        </div>
-      )}
 
       {/* Continue Watching Widescreen Strip */}
       {overview && overview.continueWatching.length > 0 && (

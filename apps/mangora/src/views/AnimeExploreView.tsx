@@ -24,7 +24,7 @@ type TypeFilter = "all" | "Tv" | "Movie" | "Ova" | "Ona";
 
 export function AnimeExploreView({
   appState,
-  isTauri,
+  isTauri: _isTauri,
   focusSearch = false,
   onSelectProvider,
   onOpenAnime,
@@ -44,11 +44,6 @@ export function AnimeExploreView({
 
   const runSearch = useCallback(
     async (nextQuery: string, targetPage: number) => {
-      if (!isTauri) {
-        setItems([]);
-        setTotalPages(1);
-        return;
-      }
       setLoading(true);
       setError(null);
       try {
@@ -70,7 +65,7 @@ export function AnimeExploreView({
         setLoading(false);
       }
     },
-    [activeProvider, isTauri],
+    [activeProvider],
   );
 
   useEffect(() => {
@@ -192,14 +187,6 @@ export function AnimeExploreView({
               : "Destacados del catálogo"}
         </span>
       </div>
-
-      {!isTauri && (
-        <div className="editorial-callout px-4 py-3 font-mono-editorial text-xs text-[var(--ink)]">
-          {isEn
-            ? "Live Anime search requires the native Mangora Desktop / Android app."
-            : "La búsqueda en vivo de Anime requiere la app nativa de Mangora (Desktop / Android)."}
-        </div>
-      )}
 
       {error && (
         <div className="editorial-callout px-4 py-3 font-mono-editorial text-xs text-[var(--red-text)]">

@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { AnimeBackdropArt } from "../components/AnimeBackdropArt";
 import {
+  isTauriRuntime,
   openAnimeExternalPlayer,
   saveAnimeProgress,
   startAnimePlayback,
@@ -440,22 +441,26 @@ export function AnimePlayerView({
 
         {snapshot && (
           <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => void handleLaunchExternal("mpv")}
-              className="inline-flex cursor-pointer items-center gap-1 border border-[var(--line)] px-2.5 py-1.5 font-mono-editorial text-[11px] font-bold hover:bg-[var(--red)] hover:text-white"
-            >
-              <MonitorPlay className="h-3.5 w-3.5" />
-              <span>MPV</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleLaunchExternal("vlc")}
-              className="inline-flex cursor-pointer items-center gap-1 border border-[var(--line)] px-2.5 py-1.5 font-mono-editorial text-[11px] font-bold hover:bg-[var(--red)] hover:text-white"
-            >
-              <MonitorPlay className="h-3.5 w-3.5" />
-              <span>VLC</span>
-            </button>
+            {isTauriRuntime() && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleLaunchExternal("mpv")}
+                  className="inline-flex cursor-pointer items-center gap-1 border border-[var(--line)] px-2.5 py-1.5 font-mono-editorial text-[11px] font-bold hover:bg-[var(--red)] hover:text-white"
+                >
+                  <MonitorPlay className="h-3.5 w-3.5" />
+                  <span>MPV</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleLaunchExternal("vlc")}
+                  className="inline-flex cursor-pointer items-center gap-1 border border-[var(--line)] px-2.5 py-1.5 font-mono-editorial text-[11px] font-bold hover:bg-[var(--red)] hover:text-white"
+                >
+                  <MonitorPlay className="h-3.5 w-3.5" />
+                  <span>VLC</span>
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => void handleLaunchExternal("web")}

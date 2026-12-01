@@ -12,6 +12,20 @@ import {
   webSearchCatalog,
 } from "../web/catalog";
 import {
+  webGetAnimeDetails,
+  webGetAnimeHomeFeed,
+  webGetAnimeOverview,
+  webOpenAnimeExternalPlayer,
+  webSaveAnimeProgress,
+  webSearchAnimeCatalog,
+  webStartAnimePlayback,
+  webStopAnimePlayback,
+  webSwitchAnimeEpisode,
+  webSwitchAnimeMirror,
+  webToggleAnimeEpisodeWatched,
+  webToggleAnimeFavorite,
+} from "../web/anime";
+import {
   connectWebGoogleDrive,
   disconnectWebGoogleDrive,
   getWebIntegrationsOverview,
@@ -740,26 +754,14 @@ export async function getAnimeOverview(provider?: string | null): Promise<AnimeO
   if (isTauriRuntime()) {
     return invoke<AnimeOverviewDto>("anime_get_overview", { provider: provider ?? null });
   }
-  return {
-    continueWatching: [],
-    favorites: [],
-    recentHistory: [],
-    totalFavorites: 0,
-    totalWatchedEpisodes: 0,
-  };
+  return webGetAnimeOverview(provider);
 }
 
 export async function getAnimeHomeFeed(provider?: string | null): Promise<AnimeHomeFeedDto> {
   if (isTauriRuntime()) {
     return invoke<AnimeHomeFeedDto>("anime_get_home_feed", { provider: provider ?? null });
   }
-  const activeProv = provider === "jkanime" ? "jkanime" : "animeav1";
-  return {
-    provider: activeProv,
-    providerLabel: activeProv === "jkanime" ? "JKAnime" : "AnimeAV1",
-    recentEpisodes: [],
-    recommendations: [],
-  };
+  return webGetAnimeHomeFeed(provider);
 }
 
 export async function searchAnimeCatalog(
@@ -770,20 +772,14 @@ export async function searchAnimeCatalog(
   if (isTauriRuntime()) {
     return invoke<AnimeSearchResultDto>("anime_search_catalog", { provider, query, page });
   }
-  return {
-    provider,
-    items: [],
-    currentPage: page,
-    totalPages: 1,
-    totalRecords: 0,
-  };
+  return webSearchAnimeCatalog(provider, query, page);
 }
 
 export async function getAnimeDetails(provider: string, slug: string): Promise<AnimeDetailsDto> {
   if (isTauriRuntime()) {
     return invoke<AnimeDetailsDto>("anime_get_details", { provider, slug });
   }
-  throw new Error("El catálogo nativo de Anime está disponible en la app de escritorio/Android de Mangora.");
+  return webGetAnimeDetails(provider, slug);
 }
 
 export async function toggleAnimeFavorite(
@@ -792,7 +788,7 @@ export async function toggleAnimeFavorite(
   if (isTauriRuntime()) {
     return invoke<ToggleAnimeFavoriteResult>("anime_toggle_favorite", { payload });
   }
-  throw new Error("Disponible en la app nativa Mangora.");
+  return webToggleAnimeFavorite(payload);
 }
 
 export async function toggleAnimeEpisodeWatched(
@@ -801,7 +797,7 @@ export async function toggleAnimeEpisodeWatched(
   if (isTauriRuntime()) {
     return invoke<ToggleAnimeEpisodeWatchedResult>("anime_toggle_episode_watched", { payload });
   }
-  throw new Error("Disponible en la app nativa Mangora.");
+  return webToggleAnimeEpisodeWatched(payload);
 }
 
 export async function startAnimePlayback(
@@ -810,14 +806,14 @@ export async function startAnimePlayback(
   if (isTauriRuntime()) {
     return invoke<AnimePlaybackSnapshotDto>("anime_start_playback", { request });
   }
-  throw new Error("El reproductor proxy local de Anime requiere la app nativa Mangora.");
+  return webStartAnimePlayback(request);
 }
 
 export async function switchAnimeEpisode(episodeIndex: number): Promise<AnimePlaybackSnapshotDto> {
   if (isTauriRuntime()) {
     return invoke<AnimePlaybackSnapshotDto>("anime_switch_episode", { episodeIndex });
   }
-  throw new Error("Disponible en la app nativa Mangora.");
+  return webSwitchAnimeEpisode(episodeIndex);
 }
 
 export async function switchAnimeMirror(
@@ -827,26 +823,28 @@ export async function switchAnimeMirror(
   if (isTauriRuntime()) {
     return invoke<AnimePlaybackSnapshotDto>("anime_switch_mirror", { generation, mirrorIndex });
   }
-  throw new Error("Disponible en la app nativa Mangora.");
+  return webSwitchAnimeMirror(generation, mirrorIndex);
 }
 
 export async function saveAnimeProgress(payload: SaveAnimeProgressPayload): Promise<void> {
   if (isTauriRuntime()) {
     return invoke<void>("anime_save_progress", { payload });
   }
+  return webSaveAnimeProgress(payload);
 }
 
 export async function stopAnimePlayback(): Promise<void> {
   if (isTauriRuntime()) {
     return invoke<void>("anime_stop_playback");
   }
+  return webStopAnimePlayback();
 }
 
 export async function openAnimeExternalPlayer(player: "mpv" | "vlc" | "web"): Promise<void> {
   if (isTauriRuntime()) {
     return invoke<void>("anime_open_external_player", { player });
   }
-  throw new Error("Disponible en la app nativa Mangora.");
+  return webOpenAnimeExternalPlayer(player);
 }
 
 export async function setAnimePreferences(

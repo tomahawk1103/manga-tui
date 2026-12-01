@@ -1,3 +1,5 @@
+import { handleAnimeWorkerRoute } from "./anime";
+
 const MANGAONI_ORIGIN = "https://manga-oni.com";
 const MANGADEX_API = "https://api.mangadex.org";
 const WEEBCENTRAL_ORIGIN = "https://weebcentral.com";
@@ -45,6 +47,11 @@ const EXACT_ALLOWED_IMAGE_HOSTS = new Set([
   "www.comizy.io",
   "api.comizy.io",
   "cmzcdn.org",
+  "cdn.animeav1.com",
+  "animeav1.com",
+  "jkanime.net",
+  "cdn.jkdesa.com",
+  "cdn.jkokru.com",
 ]);
 const WEEBCENTRAL_IMAGE_SUFFIXES = [
   ".planeptune.us",
@@ -64,6 +71,9 @@ const ALLOWED_IMAGE_SUFFIXES = [
   ".readdetectiveconan.com",
   ".comizy.io",
   ".cmzcdn.org",
+  ".animeav1.com",
+  ".jkanime.net",
+  ".jkdesa.com",
 ];
 
 function isAllowedImageHost(hostname: string): boolean {
@@ -80,8 +90,9 @@ function isWeebCentralHost(hostname: string): boolean {
 
 const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type",
+  "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Range, If-Range",
+  "Access-Control-Expose-Headers": "Content-Length, Content-Range, Accept-Ranges",
 };
 
 interface WorkerCacheStorage {
@@ -2004,6 +2015,18 @@ function resolveImageUpstreamHeaders(
   ) {
     return { referer: `${COMIZY_ORIGIN}/`, ua: BROWSER_CHROME_UA };
   }
+  if (lower === "animeav1.com" || lower.endsWith(".animeav1.com") || hint === "animeav1") {
+    return { referer: "https://animeav1.com/", ua: BROWSER_CHROME_UA };
+  }
+  if (
+    lower === "jkanime.net" ||
+    lower.endsWith(".jkanime.net") ||
+    lower.endsWith(".jkdesa.com") ||
+    lower === "cdn.jkokru.com" ||
+    hint === "jkanime"
+  ) {
+    return { referer: "https://jkanime.net/", ua: BROWSER_CHROME_UA };
+  }
   return { referer: `${MANGAONI_ORIGIN}/`, ua: USER_AGENT };
 }
 
@@ -2070,7 +2093,7 @@ export async function mangoraWorkerFetch(request: Request): Promise<Response> {
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
-  if (request.method !== "GET") {
+  if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response(null, { status: 405, headers: CORS_HEADERS });
   }
 
@@ -2081,6 +2104,11 @@ export async function mangoraWorkerFetch(request: Request): Promise<Response> {
 
   try {
     if (v1Route) {
+      if (v1Route.startsWith("/v1/anime/")) {
+        const animeResponse = await handleAnimeWorkerRoute(request, url, v1Route, withEdgeCache);
+        if (animeResponse) return animeResponse;
+      }
+
       if (v1Route === "/v1/providers") {
         return jsonResponse(
           {
@@ -2396,7 +2424,7 @@ export async function mangoraWorkerFetch(request: Request): Promise<Response> {
   } catch (error) {
     const upstreamStatus =
       error instanceof Error &&
-      /^(MangaOni|MangaDex|WeebCentral|InManga|LeerCapítulo|MangaPill|Comizy) respondió \d{3}$/.test(
+      /^(MangaOni|MangaDex|WeebCentral|InManga|LeerCapítulo|MangaPill|Comizy|AnimeAV1|JKAnime|ZillaHLS|JKPlayer|MP4Upload) respondió \d{3}$/.test(
         error.message,
       );
     const message = upstreamStatus ? error.message : "El proveedor no pudo entregar los datos solicitados.";
