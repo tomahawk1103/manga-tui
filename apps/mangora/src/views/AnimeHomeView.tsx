@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Compass,
   Flame,
@@ -58,7 +58,7 @@ export function AnimeHomeView({
   overview,
   overviewLoading,
   animeTheme,
-  isTauri: _isTauri,
+  isTauri,
   onSelectTheme,
   onSelectProvider,
   onRefreshOverview,
@@ -73,17 +73,24 @@ export function AnimeHomeView({
   const [feedLoading, setFeedLoading] = useState(false);
   const [feedError, setFeedError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<HomeAnimeTab>("airing");
+  const feedSeqRef = useRef(0);
 
   const loadFeed = useCallback(async () => {
+    const reqId = ++feedSeqRef.current;
+    setFeed(null);
     setFeedLoading(true);
     setFeedError(null);
     try {
       const next = await getAnimeHomeFeed(activeProvider);
+      if (reqId !== feedSeqRef.current) return;
       setFeed(next);
     } catch (err) {
+      if (reqId !== feedSeqRef.current) return;
       setFeedError(err instanceof Error ? err.message : String(err));
     } finally {
-      setFeedLoading(false);
+      if (reqId === feedSeqRef.current) {
+        setFeedLoading(false);
+      }
     }
   }, [activeProvider]);
 
@@ -91,7 +98,8 @@ export function AnimeHomeView({
     void loadFeed();
   }, [loadFeed]);
 
-  const heroResume: AnimeLibraryItemDto | null = overview?.continueWatching[0] ?? null;
+  const heroResume: AnimeLibraryItemDto | null =
+    overview?.continueWatching.find((item) => item.provider === activeProvider) ?? null;
   const heroRecent = feed?.recentEpisodes[0] ?? null;
   const heroRec = feed?.recommendations[0] ?? null;
 
@@ -370,6 +378,40 @@ export function AnimeHomeView({
         </div>
       </section>
 
+      {feedError && (
+        <div className="editorial-callout flex flex-wrap items-center justify-between gap-3 px-4 py-3 font-mono-editorial text-xs text-[var(--red-text)]">
+          <div className="min-w-0 flex-1 space-y-1">
+            <p>{feedError}</p>
+            {activeProvider === "jkanime" && !isTauri && (
+              <p className="text-[11px] text-[var(--muted)]">
+                {isEn
+                  ? "JKAnime blocks requests from the web proxy. Use AnimeAV1 here or open Mangora Desktop/Android for JKAnime."
+                  : "JKAnime bloquea el proxy web. Usa AnimeAV1 en web o abre Mangora Desktop/Android para JKAnime."}
+              </p>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void loadFeed()}
+              className="editorial-btn-secondary px-3 py-1.5 text-xs"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{isEn ? "Retry" : "Reintentar"}</span>
+            </button>
+            {activeProvider === "jkanime" && (
+              <button
+                type="button"
+                onClick={() => onSelectProvider("animeav1")}
+                className="editorial-btn-primary px-3 py-1.5 text-xs"
+              >
+                <span>{isEn ? "Switch to AnimeAV1" : "Cambiar a AnimeAV1"}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Continue Watching Widescreen Strip */}
       {overview && overview.continueWatching.length > 0 && (
         <section className="space-y-4">
@@ -526,15 +568,18 @@ export function AnimeHomeView({
           </button>
         </div>
 
-        {feedError && (
-          <div className="editorial-callout px-4 py-3 font-mono-editorial text-xs text-[var(--red-text)]">
-            {feedError}
-          </div>
-        )}
-
         {activeTab === "airing" && (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {(feed?.recentEpisodes ?? []).map((ep) => (
+            {feedLoading &&
+              Array.from({ length: 6 }).map((_, idx) => (
+                <div
+                  key={`airing-skel-${idx}`}
+                  className="h-56 animate-pulse border-2 border-[var(--ink)] bg-[var(--surface)]"
+                />
+              ))}
+
+            {!feedLoading &&
+              (feed?.recentEpisodes ?? []).map((ep) => (
               <article
                 key={`${ep.provider}:${ep.slug}:${ep.episodeNumber}`}
                 className="editorial-card-muted flex flex-col overflow-hidden"
@@ -631,7 +676,16 @@ export function AnimeHomeView({
 
         {activeTab === "recommended" && (
           <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
-            {(feed?.recommendations ?? []).map((item) => (
+            {feedLoading &&
+              Array.from({ length: 4 }).map((_, idx) => (
+                <div
+                  key={`rec-skel-${idx}`}
+                  className="h-72 animate-pulse border-2 border-[var(--ink)] bg-[var(--surface)]"
+                />
+              ))}
+
+            {!feedLoading &&
+              (feed?.recommendations ?? []).map((item) => (
               <article
                 key={`${item.provider}:${item.slug}`}
                 className="editorial-card-muted flex flex-col overflow-hidden"
@@ -702,6 +756,14 @@ export function AnimeHomeView({
                 </div>
               </article>
             ))}
+          </div>
+        )}
+
+        {activeTab === "recommended" && !feedLoading && (feed?.recommendations.length ?? 0) === 0 && (
+          <div className="editorial-box-thin p-6 text-center font-mono-editorial text-xs text-[var(--muted)]">
+            {isEn
+              ? "No recommendations loaded yet for this source."
+              : "No hay recomendaciones cargadas todavía para este proveedor."}
           </div>
         )}
 

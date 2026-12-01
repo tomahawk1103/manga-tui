@@ -193,11 +193,29 @@ export async function webGetAnimeOverview(provider?: string | null): Promise<Ani
   };
 }
 
+function formatAnimeProviderError(provider: string, err: unknown): Error {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (
+    provider === "jkanime" &&
+    (raw.includes("403") || raw.includes("JKAnime respondió"))
+  ) {
+    return new Error(
+      "JKAnime bloquea las peticiones desde el proxy web (HTTP 403). Usa AnimeAV1 en Mangora Web, o abre Mangora Desktop/Android para usar JKAnime directamente.",
+    );
+  }
+  return err instanceof Error ? err : new Error(raw);
+}
+
 export async function webGetAnimeHomeFeed(provider?: string | null): Promise<AnimeHomeFeedDto> {
   const activeProv = provider === "jkanime" ? "jkanime" : "animeav1";
   const url = animeApiUrl("v1/anime/home");
   url.searchParams.set("provider", activeProv);
-  const feed = await fetchJson<AnimeHomeFeedDto>(url);
+  let feed: AnimeHomeFeedDto;
+  try {
+    feed = await fetchJson<AnimeHomeFeedDto>(url);
+  } catch (err) {
+    throw formatAnimeProviderError(activeProv, err);
+  }
 
   const db = loadDb();
   return {
@@ -223,7 +241,12 @@ export async function webSearchAnimeCatalog(
   url.searchParams.set("provider", activeProv);
   url.searchParams.set("q", query);
   url.searchParams.set("page", String(Math.max(1, page)));
-  const res = await fetchJson<AnimeSearchResultDto>(url);
+  let res: AnimeSearchResultDto;
+  try {
+    res = await fetchJson<AnimeSearchResultDto>(url);
+  } catch (err) {
+    throw formatAnimeProviderError(activeProv, err);
+  }
 
   const db = loadDb();
   return {
@@ -240,7 +263,12 @@ export async function webGetAnimeDetails(provider: string, slug: string): Promis
   const url = animeApiUrl("v1/anime/details");
   url.searchParams.set("provider", activeProv);
   url.searchParams.set("slug", slug);
-  const details = await fetchJson<AnimeDetailsDto>(url);
+  let details: AnimeDetailsDto;
+  try {
+    details = await fetchJson<AnimeDetailsDto>(url);
+  } catch (err) {
+    throw formatAnimeProviderError(activeProv, err);
+  }
 
   const db = loadDb();
   const entry = db.entries[animeKey(activeProv, details.slug)];
@@ -451,6 +479,18 @@ function embedFallbackPriority(m: WorkerMirror): number {
   return 3;
 }
 
+function isZillaMirror(m: WorkerMirror): boolean {
+  return m.embedUrl.toLowerCase().includes("zilla-networks.com");
+}
+
+function mirrorIdentityMatches(a: WorkerMirror, b: WorkerMirror): boolean {
+  return (
+    a.embedUrl === b.embedUrl &&
+    a.variant === b.variant &&
+    a.serverName === b.serverName
+  );
+}
+
 async function resolveEpisodeMirrors(
   provider: string,
   slug: string,
@@ -485,52 +525,91 @@ async function resolveEpisodeMirrors(
     return aDirect - bDirect;
   });
 
-  const mirrors: AnimeMirrorDto[] = ordered.map((m, index) => ({
+  let zillaFailed = false;
+
+  const tryDirect = async (
+    candidates: WorkerMirror[],
+  ): Promise<{ mirror: WorkerMirror; resolved: WorkerResolveResponse } | null> => {
+    for (const m of candidates) {
+      if (!isDirectExtractable(m)) continue;
+      if (zillaFailed && isZillaMirror(m)) continue;
+      try {
+        const resolveUrl = animeApiUrl("v1/anime/resolve");
+        resolveUrl.searchParams.set("embed", m.embedUrl);
+        resolveUrl.searchParams.set("referer", m.referer);
+        resolveUrl.searchParams.set("server", m.serverName);
+        const resolved = await fetchJson<WorkerResolveResponse>(resolveUrl, 16000);
+        return { mirror: m, resolved };
+      } catch {
+        if (isZillaMirror(m)) {
+          zillaFailed = true;
+        }
+      }
+    }
+    return null;
+  };
+
+  const findEmbedCandidate = (candidates: WorkerMirror[]): WorkerMirror | undefined =>
+    [...candidates]
+      .filter((m) => !isZillaMirror(m))
+      .sort((a, b) => embedFallbackPriority(a) - embedFallbackPriority(b))[0];
+
+  const asEmbed = (m: WorkerMirror): { mirror: WorkerMirror; resolved: WorkerResolveResponse } => ({
+    mirror: m,
+    resolved: {
+      kind: "Embed",
+      streamUrl: m.embedUrl,
+      directUrl: m.embedUrl,
+      referer: m.referer,
+      serverName: m.serverName,
+      quality: null,
+    },
+  });
+
+  const prefMirrors = ordered.filter((m) => m.variant === pref);
+  const otherMirrors = ordered.filter((m) => m.variant !== pref);
+
+  // 1. Direct extraction in preferred variant
+  let selection = await tryDirect(prefMirrors);
+
+  // 2. Non-Zilla embed fallback in preferred variant
+  if (!selection) {
+    const embedPref = findEmbedCandidate(prefMirrors);
+    if (embedPref) selection = asEmbed(embedPref);
+  }
+
+  // 3. Direct extraction in the other variant
+  if (!selection) {
+    selection = await tryDirect(otherMirrors);
+  }
+
+  // 4. Non-Zilla embed fallback in the other variant (or ordered[0] as last resort)
+  if (!selection) {
+    selection = asEmbed(findEmbedCandidate(otherMirrors) ?? ordered[0]);
+  }
+
+  const finalChosen = selection.mirror;
+  const hasNonZilla = ordered.some((m) => !isZillaMirror(m));
+  const filteredRawMirrors =
+    zillaFailed && hasNonZilla && !isZillaMirror(finalChosen)
+      ? ordered.filter((m) => !isZillaMirror(m))
+      : ordered;
+
+  const mirrors: AnimeMirrorDto[] = filteredRawMirrors.map((m, index) => ({
     index,
     name: m.serverName,
     variant: m.variant,
   }));
 
-  // 1. Try direct extraction (MP4Upload / JKPlayer / ZillaHLS)
-  for (let i = 0; i < ordered.length; i++) {
-    const m = ordered[i];
-    if (!isDirectExtractable(m)) continue;
-    try {
-      const resolveUrl = animeApiUrl("v1/anime/resolve");
-      resolveUrl.searchParams.set("embed", m.embedUrl);
-      resolveUrl.searchParams.set("referer", m.referer);
-      resolveUrl.searchParams.set("server", m.serverName);
-      const resolved = await fetchJson<WorkerResolveResponse>(resolveUrl, 16000);
-      return { rawMirrors: ordered, mirrors, mirrorIndex: i, resolved };
-    } catch {
-      // Fall through to next extractable mirror or iframe embed fallback
-    }
-  }
+  const foundIndex = filteredRawMirrors.findIndex((m) =>
+    mirrorIdentityMatches(m, finalChosen),
+  );
 
-  // 2. Fallback to iframe embed (UPNShare / Byse / Voe)
-  const embedCandidates = ordered
-    .map((m, index) => ({ m, index }))
-    .filter(({ m }) => !m.embedUrl.toLowerCase().includes("zilla-networks.com"))
-    .sort((a, b) => {
-      const aPref = a.m.variant === pref ? 0 : 1;
-      const bPref = b.m.variant === pref ? 0 : 1;
-      if (aPref !== bPref) return aPref - bPref;
-      return embedFallbackPriority(a.m) - embedFallbackPriority(b.m);
-    });
-
-  const chosen = embedCandidates[0] ?? { m: ordered[0], index: 0 };
   return {
-    rawMirrors: ordered,
+    rawMirrors: filteredRawMirrors,
     mirrors,
-    mirrorIndex: chosen.index,
-    resolved: {
-      kind: "Embed",
-      streamUrl: chosen.m.embedUrl,
-      directUrl: chosen.m.embedUrl,
-      referer: chosen.m.referer,
-      serverName: chosen.m.serverName,
-      quality: null,
-    },
+    mirrorIndex: foundIndex >= 0 ? foundIndex : 0,
+    resolved: selection.resolved,
   };
 }
 
@@ -687,6 +766,7 @@ export async function webSwitchAnimeMirror(
   activeSession = {
     ...activeSession,
     generation: generationSeq,
+    preferredVariant: mirror.variant.toLowerCase(),
     mirrorIndex,
     kind: resolved.kind,
     streamUrl: resolved.streamUrl,

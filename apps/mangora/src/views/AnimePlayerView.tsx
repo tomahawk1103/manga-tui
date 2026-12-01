@@ -566,7 +566,10 @@ export function AnimePlayerView({
                 value={activeVariant}
                 onChange={(e) => {
                   const target = snapshot.mirrors.find((m) => m.variant === e.target.value);
-                  if (target) void handleSelectMirror(target.index);
+                  if (target) {
+                    triedMirrorsRef.current = new Set([target.index]);
+                    void handleSelectMirror(target.index);
+                  }
                 }}
                 className="min-h-[38px] border-2 border-[var(--ink)] bg-[var(--paper)] px-2 py-1 font-mono-editorial text-xs font-bold text-[var(--ink)]"
               >

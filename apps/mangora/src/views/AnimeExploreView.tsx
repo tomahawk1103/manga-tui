@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Heart, Play, Search, Tv } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, Heart, Play, RefreshCw, Search, Tv } from "lucide-react";
 import { CoverImage } from "../components/CoverImage";
 import { getAnimeHomeFeed, searchAnimeCatalog } from "../lib/tauri";
 import type {
@@ -24,7 +24,7 @@ type TypeFilter = "all" | "Tv" | "Movie" | "Ova" | "Ona";
 
 export function AnimeExploreView({
   appState,
-  isTauri: _isTauri,
+  isTauri,
   focusSearch = false,
   onSelectProvider,
   onOpenAnime,
@@ -41,28 +41,36 @@ export function AnimeExploreView({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
+  const searchSeqRef = useRef(0);
 
   const runSearch = useCallback(
     async (nextQuery: string, targetPage: number) => {
+      const reqId = ++searchSeqRef.current;
+      setItems([]);
       setLoading(true);
       setError(null);
       try {
         const trimmed = nextQuery.trim();
         if (!trimmed) {
           const feed = await getAnimeHomeFeed(activeProvider);
+          if (reqId !== searchSeqRef.current) return;
           setItems(feed.recommendations);
           setPage(1);
           setTotalPages(1);
         } else {
           const res = await searchAnimeCatalog(activeProvider, trimmed, targetPage);
+          if (reqId !== searchSeqRef.current) return;
           setItems(res.items);
           setPage(res.currentPage);
           setTotalPages(Math.max(1, res.totalPages));
         }
       } catch (err) {
+        if (reqId !== searchSeqRef.current) return;
         setError(err instanceof Error ? err.message : String(err));
       } finally {
-        setLoading(false);
+        if (reqId === searchSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
     [activeProvider],
@@ -189,8 +197,39 @@ export function AnimeExploreView({
       </div>
 
       {error && (
-        <div className="editorial-callout px-4 py-3 font-mono-editorial text-xs text-[var(--red-text)]">
-          {error}
+        <div className="editorial-callout flex flex-wrap items-center justify-between gap-3 px-4 py-3 font-mono-editorial text-xs text-[var(--red-text)]">
+          <div className="min-w-0 flex-1 space-y-1">
+            <p>{error}</p>
+            {activeProvider === "jkanime" && !isTauri && (
+              <p className="text-[11px] text-[var(--muted)]">
+                {isEn
+                  ? "JKAnime blocks requests from the web proxy. Use AnimeAV1 here or open Mangora Desktop/Android for JKAnime."
+                  : "JKAnime bloquea el proxy web. Usa AnimeAV1 en web o abre Mangora Desktop/Android para JKAnime."}
+              </p>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void runSearch(submittedQuery, page)}
+              className="editorial-btn-secondary px-3 py-1.5 text-xs"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{isEn ? "Retry" : "Reintentar"}</span>
+            </button>
+            {activeProvider === "jkanime" && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPage(1);
+                  onSelectProvider("animeav1");
+                }}
+                className="editorial-btn-primary px-3 py-1.5 text-xs"
+              >
+                <span>{isEn ? "Switch to AnimeAV1" : "Cambiar a AnimeAV1"}</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
 
