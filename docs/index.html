@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f8f7f1" id="meta-theme-color">
+  <meta name="theme-color" content="#f6f3ea" id="meta-theme-color">
   <title>Mangora · Lector de manga multiplataforma</title>
   <link rel="icon" type="image/png" href="./images/mangora-icon.png">
   <link rel="apple-touch-icon" href="./images/mangora-icon.png">
@@ -11,11 +11,11 @@
   <script>
     (function () {
       var VALID_PALETTES = {
-        classic_paper: "#f8f7f1",
-        night_ink: "#141413",
-        editorial_sepia: "#f4ecd8",
-        shonen_red: "#fffaf5",
-        sumi_slate: "#1c1f24"
+        classic_paper: "#f6f3ea",
+        night_ink: "#121215",
+        editorial_sepia: "#f3e8d0",
+        shonen_red: "#fffdf8",
+        sumi_slate: "#191c24"
       };
       try {
         var savedPalette = localStorage.getItem("mangora.site.palette");
@@ -34,101 +34,101 @@
   <style>
     :root,
     [data-mangora-palette="classic_paper"] {
-      --paper: #f8f7f1;
-      --surface: #ecebe3;
+      --paper: #f6f3ea;
+      --surface: #ebe6d8;
       --surface-elevated: #ffffff;
-      --ink: #191918;
-      --red: #cb3028;
-      --red-hover: #a1201b;
-      --red-text: #cb3028;
-      --muted: #55554f;
-      --line: #c8c7bc;
-      --focus-ring: #0077b6;
-      --bar-bg: #191918;
-      --bar-fg: #f8f7f1;
+      --ink: #1b1916;
+      --red: #c7372c;
+      --red-hover: #9f2a21;
+      --red-text: #c7372c;
+      --muted: #5e5a51;
+      --line: #cfc8b7;
+      --focus-ring: #1f5f99;
+      --bar-bg: #1b1916;
+      --bar-fg: #f6f3ea;
       --bar-accent: #ff8a76;
-      --shadow-color: #191918;
+      --shadow-color: #1b1916;
       --button-fg: #ffffff;
       --ok: #1b7a43;
       color-scheme: light;
     }
 
     [data-mangora-palette="night_ink"] {
-      --paper: #141413;
-      --surface: #1f1f1d;
-      --surface-elevated: #262623;
-      --ink: #f8f7f1;
-      --red: #cb3028;
-      --red-hover: #e03d34;
-      --red-text: #ff8a76;
-      --muted: #b6b5ac;
-      --line: #3a3a35;
-      --focus-ring: #38bdf8;
-      --bar-bg: #0c0c0b;
-      --bar-fg: #f8f7f1;
-      --bar-accent: #ff8a76;
+      --paper: #121215;
+      --surface: #1c1c21;
+      --surface-elevated: #24242a;
+      --ink: #ece7dc;
+      --red: #ff6f5e;
+      --red-hover: #e5503f;
+      --red-text: #ff6f5e;
+      --muted: #a8a49a;
+      --line: #34343b;
+      --focus-ring: #7cc4ff;
+      --bar-bg: #0a0a0c;
+      --bar-fg: #ece7dc;
+      --bar-accent: #ff6f5e;
       --shadow-color: #000000;
-      --button-fg: #ffffff;
+      --button-fg: #121215;
       --ok: #2da660;
       color-scheme: dark;
     }
 
     [data-mangora-palette="editorial_sepia"] {
-      --paper: #f4ecd8;
-      --surface: #e7dcc2;
-      --surface-elevated: #fbf6ea;
-      --ink: #2b2118;
-      --red: #a83226;
-      --red-hover: #832218;
-      --red-text: #a83226;
-      --muted: #665746;
-      --line: #cbbba0;
-      --focus-ring: #1d6fa5;
-      --bar-bg: #2b2118;
-      --bar-fg: #f4ecd8;
+      --paper: #f3e8d0;
+      --surface: #e8dabb;
+      --surface-elevated: #faf3e3;
+      --ink: #2e2219;
+      --red: #a33a26;
+      --red-hover: #7d2b1b;
+      --red-text: #a33a26;
+      --muted: #6a5845;
+      --line: #d1bf9c;
+      --focus-ring: #2c6788;
+      --bar-bg: #2e2219;
+      --bar-fg: #f3e8d0;
       --bar-accent: #ff9c8a;
-      --shadow-color: #2b2118;
+      --shadow-color: #2e2219;
       --button-fg: #ffffff;
       --ok: #1b7a43;
       color-scheme: light;
     }
 
     [data-mangora-palette="shonen_red"] {
-      --paper: #fffaf5;
-      --surface: #fcebe6;
+      --paper: #fffdf8;
+      --surface: #fbebe5;
       --surface-elevated: #ffffff;
-      --ink: #171414;
-      --red: #d91e2a;
-      --red-hover: #a6111c;
-      --red-text: #d91e2a;
-      --muted: #5a4c4c;
-      --line: #e3c2bd;
-      --focus-ring: #0077b6;
-      --bar-bg: #171414;
-      --bar-fg: #fffaf5;
+      --ink: #141111;
+      --red: #e0101e;
+      --red-hover: #b30a16;
+      --red-text: #e0101e;
+      --muted: #5c4f4f;
+      --line: #eccac3;
+      --focus-ring: #0b5fbf;
+      --bar-bg: #141111;
+      --bar-fg: #fffdf8;
       --bar-accent: #ff8a76;
-      --shadow-color: #171414;
+      --shadow-color: #141111;
       --button-fg: #ffffff;
       --ok: #1b7a43;
       color-scheme: light;
     }
 
     [data-mangora-palette="sumi_slate"] {
-      --paper: #1c1f24;
-      --surface: #252930;
-      --surface-elevated: #2e333c;
-      --ink: #eff1f5;
-      --red: #d94b3d;
-      --red-hover: #f06553;
-      --red-text: #ff8a76;
-      --muted: #a6adb9;
-      --line: #3b424d;
-      --focus-ring: #66b2ff;
-      --bar-bg: #121417;
-      --bar-fg: #eff1f5;
-      --bar-accent: #ff8a76;
+      --paper: #191c24;
+      --surface: #232733;
+      --surface-elevated: #2c3140;
+      --ink: #e8ebf2;
+      --red: #f2895a;
+      --red-hover: #dc6b38;
+      --red-text: #f2895a;
+      --muted: #9ca5b5;
+      --line: #363c4b;
+      --focus-ring: #8ab4ff;
+      --bar-bg: #11131a;
+      --bar-fg: #e8ebf2;
+      --bar-accent: #f2895a;
       --shadow-color: #090b0d;
-      --button-fg: #ffffff;
+      --button-fg: #191c24;
       --ok: #2da660;
       color-scheme: dark;
     }
@@ -1150,11 +1150,11 @@
       <div class="palette-quick-bar" id="paletas">
         <span class="palette-quick-label" data-i18n="quickPalettesLabel">Paleta activa:</span>
         <div class="palette-chips" role="group" aria-label="Paletas de Mangora">
-          <button type="button" class="palette-chip" data-palette-set="classic_paper" aria-pressed="true"><span class="swatch-dot" style="background:#f8f7f1"></span><span data-i18n="palClassic">Papel Clásico</span></button>
-          <button type="button" class="palette-chip" data-palette-set="night_ink" aria-pressed="false"><span class="swatch-dot" style="background:#141413"></span><span data-i18n="palNight">Tinta Nocturna</span></button>
-          <button type="button" class="palette-chip" data-palette-set="editorial_sepia" aria-pressed="false"><span class="swatch-dot" style="background:#f4ecd8"></span><span data-i18n="palSepia">Sepia Editorial</span></button>
-          <button type="button" class="palette-chip" data-palette-set="shonen_red" aria-pressed="false"><span class="swatch-dot" style="background:#d91e2a"></span><span data-i18n="palShonen">Shonen Rojo</span></button>
-          <button type="button" class="palette-chip" data-palette-set="sumi_slate" aria-pressed="false"><span class="swatch-dot" style="background:#1c1f24"></span><span data-i18n="palSumi">Sumi Grafito</span></button>
+          <button type="button" class="palette-chip" data-palette-set="classic_paper" aria-pressed="true"><span class="swatch-dot" style="background:#f6f3ea"></span><span data-i18n="palClassic">Papel Clásico</span></button>
+          <button type="button" class="palette-chip" data-palette-set="night_ink" aria-pressed="false"><span class="swatch-dot" style="background:#121215"></span><span data-i18n="palNight">Tinta Nocturna</span></button>
+          <button type="button" class="palette-chip" data-palette-set="editorial_sepia" aria-pressed="false"><span class="swatch-dot" style="background:#f3e8d0"></span><span data-i18n="palSepia">Sepia Editorial</span></button>
+          <button type="button" class="palette-chip" data-palette-set="shonen_red" aria-pressed="false"><span class="swatch-dot" style="background:#e0101e"></span><span data-i18n="palShonen">Shonen Rojo</span></button>
+          <button type="button" class="palette-chip" data-palette-set="sumi_slate" aria-pressed="false"><span class="swatch-dot" style="background:#191c24"></span><span data-i18n="palSumi">Sumi Grafito</span></button>
         </div>
       </div>
 
@@ -1347,27 +1347,27 @@
                 </div>
                 <div class="palette-grid">
                   <button type="button" class="palette-card" data-palette-set="classic_paper" aria-pressed="true">
-                    <div class="palette-swatches"><span style="background:#f8f7f1"></span><span style="background:#ecebe3"></span><span style="background:#191918"></span><span style="background:#cb3028"></span></div>
+                    <div class="palette-swatches"><span style="background:#f6f3ea"></span><span style="background:#ebe6d8"></span><span style="background:#1b1916"></span><span style="background:#c7372c"></span></div>
                     <strong data-i18n="palClassic">Papel Clásico</strong>
                     <small data-i18n="palClassicDesc">Papel cálido y tinta negra</small>
                   </button>
                   <button type="button" class="palette-card" data-palette-set="night_ink" aria-pressed="false">
-                    <div class="palette-swatches"><span style="background:#141413"></span><span style="background:#1f1f1d"></span><span style="background:#f8f7f1"></span><span style="background:#cb3028"></span></div>
+                    <div class="palette-swatches"><span style="background:#121215"></span><span style="background:#1c1c21"></span><span style="background:#ece7dc"></span><span style="background:#ff6f5e"></span></div>
                     <strong data-i18n="palNight">Tinta Nocturna</strong>
                     <small data-i18n="palNightDesc">Oscuro mate para leer de noche</small>
                   </button>
                   <button type="button" class="palette-card" data-palette-set="editorial_sepia" aria-pressed="false">
-                    <div class="palette-swatches"><span style="background:#f4ecd8"></span><span style="background:#e7dcc2"></span><span style="background:#2b2118"></span><span style="background:#a83226"></span></div>
+                    <div class="palette-swatches"><span style="background:#f3e8d0"></span><span style="background:#e8dabb"></span><span style="background:#2e2219"></span><span style="background:#a33a26"></span></div>
                     <strong data-i18n="palSepia">Sepia Editorial</strong>
                     <small data-i18n="palSepiaDesc">Papel de tomo vintage suave</small>
                   </button>
                   <button type="button" class="palette-card" data-palette-set="shonen_red" aria-pressed="false">
-                    <div class="palette-swatches"><span style="background:#fffaf5"></span><span style="background:#fcebe6"></span><span style="background:#171414"></span><span style="background:#d91e2a"></span></div>
+                    <div class="palette-swatches"><span style="background:#fffdf8"></span><span style="background:#fbebe5"></span><span style="background:#141111"></span><span style="background:#e0101e"></span></div>
                     <strong data-i18n="palShonen">Shonen Rojo</strong>
                     <small data-i18n="palShonenDesc">Blanco puro y acento vivo</small>
                   </button>
                   <button type="button" class="palette-card" data-palette-set="sumi_slate" aria-pressed="false">
-                    <div class="palette-swatches"><span style="background:#1c1f24"></span><span style="background:#252930"></span><span style="background:#eff1f5"></span><span style="background:#d94b3d"></span></div>
+                    <div class="palette-swatches"><span style="background:#191c24"></span><span style="background:#232733"></span><span style="background:#e8ebf2"></span><span style="background:#f2895a"></span></div>
                     <strong data-i18n="palSumi">Sumi Grafito</strong>
                     <small data-i18n="palSumiDesc">Pizarra fría y contraste alto</small>
                   </button>
@@ -1411,6 +1411,16 @@
           <span class="glyph" aria-hidden="true">[☁]</span>
           <h3 data-i18n="feat6Title">Sincronización y trackers</h3>
           <p data-i18n-html="feat6Desc">Conecta AniList, MyAnimeList, Google Drive o carpetas locales y lleva tu progreso entre PC y móvil con <code>library_sync.json</code>.</p>
+        </article>
+        <article>
+          <span class="glyph" aria-hidden="true">[A!]</span>
+          <h3 data-i18n="feat7Title">Modo Anime · Edgerunners y Sakura</h3>
+          <p data-i18n="feat7Desc">Cambia a Modo Anime en un clic con estética Edgerunners Cyber Neon o Sakura Hanami, fondos animados y seguimiento de episodios.</p>
+        </article>
+        <article>
+          <span class="glyph" aria-hidden="true">[♫]</span>
+          <h3 data-i18n="feat8Title">Radio Lo-Fi 100 % sin conexión</h3>
+          <p data-i18n="feat8Desc">Acompaña tu lectura o navegación en Modo Manga con 3 emisoras generativas (Kissaten, Lluvia en Tokio y Brisa de Kioto) y lluvia ambiental.</p>
         </article>
       </div>
     </section>
@@ -1518,11 +1528,11 @@
 
   <script>
     const PALETTE_META = {
-      classic_paper: { themeColor: "#f8f7f1", isDark: false },
-      night_ink: { themeColor: "#141413", isDark: true },
-      editorial_sepia: { themeColor: "#f4ecd8", isDark: false },
-      shonen_red: { themeColor: "#fffaf5", isDark: false },
-      sumi_slate: { themeColor: "#1c1f24", isDark: true }
+      classic_paper: { themeColor: "#f6f3ea", isDark: false },
+      night_ink: { themeColor: "#121215", isDark: true },
+      editorial_sepia: { themeColor: "#f3e8d0", isDark: false },
+      shonen_red: { themeColor: "#fffdf8", isDark: false },
+      sumi_slate: { themeColor: "#191c24", isDark: true }
     };
 
     const I18N = {
@@ -1617,6 +1627,10 @@
         feat5Desc: "Guarda capítulos en CBZ, EPUB, PDF o imágenes RAW con cola en segundo plano para leer en avión, metro o cualquier lugar sin internet.",
         feat6Title: "Sincronización y trackers",
         feat6Desc: "Conecta AniList, MyAnimeList, Google Drive o carpetas locales y lleva tu progreso entre PC y móvil con <code>library_sync.json</code>.",
+        feat7Title: "Modo Anime · Edgerunners y Sakura",
+        feat7Desc: "Cambia a Modo Anime en un clic con estética Edgerunners Cyber Neon o Sakura Hanami, fondos animados y seguimiento de episodios.",
+        feat8Title: "Radio Lo-Fi 100 % sin conexión",
+        feat8Desc: "Acompaña tu lectura o navegación en Modo Manga con 3 emisoras generativas (Kissaten, Lluvia en Tokio y Brisa de Kioto) y lluvia ambiental.",
         dlTitle: "Descarga Mangora.",
         psBannerTitle: "Recomendado en Windows · PowerShell",
         psBannerLink: "Ver código del script ↗",
@@ -1756,6 +1770,10 @@
         feat5Desc: "Save chapters in CBZ, EPUB, PDF, or RAW images with a background download queue so you can read anywhere without an internet connection.",
         feat6Title: "Cloud sync & trackers",
         feat6Desc: "Connect AniList, MyAnimeList, Google Drive, or local sync folders to keep progress aligned across PC and mobile with <code>library_sync.json</code>.",
+        feat7Title: "Anime Mode · Edgerunners & Sakura",
+        feat7Desc: "Switch to Anime Mode in one click with animated Edgerunners Cyber Neon or Sakura Hanami themes and episode tracking.",
+        feat8Title: "100% offline Lo-Fi Radio",
+        feat8Desc: "Read or browse in Manga Mode with 3 procedural lo-fi stations (Kissaten, Rainy Tokyo, and Kyoto Breeze) plus ambient window rain.",
         dlTitle: "Download Mangora.",
         psBannerTitle: "Recommended on Windows · PowerShell",
         psBannerLink: "Inspect script source ↗",
