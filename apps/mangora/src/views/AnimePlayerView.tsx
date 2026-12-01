@@ -206,7 +206,7 @@ export function AnimePlayerView({
   }, [busy, isEn]);
 
   useEffect(() => {
-    if (!snapshot) return;
+    if (!snapshot || snapshot.kind === "Embed") return;
     const video = videoRef.current;
     if (!video) return;
 
@@ -494,6 +494,15 @@ export function AnimePlayerView({
               {isEn ? "Back to details" : "Volver"}
             </button>
           </div>
+        ) : snapshot?.kind === "Embed" ? (
+          <iframe
+            key={`${snapshot.generation}-${snapshot.streamUrl}`}
+            src={snapshot.streamUrl}
+            title={`${snapshot.title} · Ep. ${snapshot.episodeNumber}`}
+            allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+            allowFullScreen
+            className="aspect-video h-full max-h-full w-full max-w-6xl border-2 border-[var(--ink)] bg-black shadow-[0_0_48px_rgba(0,0,0,0.9)]"
+          />
         ) : (
           <video
             ref={videoRef}
@@ -582,15 +591,17 @@ export function AnimePlayerView({
                 ))}
               </select>
 
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => seekBy(85)}
-                className="editorial-btn-secondary min-h-[38px] px-3 py-1 font-mono-editorial text-xs"
-              >
-                <FastForward className="h-3.5 w-3.5" />
-                <span>+85s Intro</span>
-              </button>
+              {snapshot.kind !== "Embed" && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => seekBy(85)}
+                  className="editorial-btn-secondary min-h-[38px] px-3 py-1 font-mono-editorial text-xs"
+                >
+                  <FastForward className="h-3.5 w-3.5" />
+                  <span>+85s Intro</span>
+                </button>
+              )}
             </div>
           </div>
 

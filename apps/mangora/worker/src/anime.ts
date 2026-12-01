@@ -419,7 +419,7 @@ async function animeAv1Mirrors(slug: string, ep: string): Promise<RawMirror[]> {
       const item = raw as Record<string, unknown>;
       const serverName = typeof item.server === "string" ? item.server.trim() : "";
       const embedUrl = typeof item.url === "string" ? item.url.trim() : "";
-      if (!serverName || !embedUrl) continue;
+      if (!serverName || !embedUrl || embedUrl.toLowerCase().includes("embed-undef")) continue;
       mirrors.push({
         serverName,
         embedUrl,
