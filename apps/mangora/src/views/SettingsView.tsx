@@ -753,11 +753,15 @@ export function SettingsView({
                         : "Proveedor Anime por defecto"}
                     </div>
                     <div className="grid grid-cols-2 gap-2">
-                      {(
-                        [
-                          { id: "animeav1", label: "AnimeAV1" },
-                          { id: "jkanime", label: "JKAnime" },
-                        ] as const
+                      {(desktop
+                        ? ([
+                            { id: "animeav1", label: "AnimeAV1" },
+                            { id: "jkanime", label: "JKAnime" },
+                          ] as const)
+                        : ([
+                            { id: "animeav1", label: "AnimeAV1" },
+                            { id: "tioanime", label: "TioAnime" },
+                          ] as const)
                       ).map((prov) => (
                         <button
                           key={prov.id}

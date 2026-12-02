@@ -76,8 +76,18 @@ function animeKey(provider: string, slug: string): string {
   return `${provider.trim().toLowerCase()}::${slug.trim()}`;
 }
 
+function normalizeAnimeProvider(provider?: string | null): "animeav1" | "tioanime" | "jkanime" {
+  const norm = (provider ?? "").trim().toLowerCase();
+  if (norm === "tioanime") return "tioanime";
+  if (norm === "jkanime") return "jkanime";
+  return "animeav1";
+}
+
 function providerLabelFor(provider: string): string {
-  return provider.trim().toLowerCase() === "jkanime" ? "JKAnime" : "AnimeAV1";
+  const norm = provider.trim().toLowerCase();
+  if (norm === "jkanime") return "JKAnime";
+  if (norm === "tioanime") return "TioAnime";
+  return "AnimeAV1";
 }
 
 function loadDb(): StoredAnimeDb {
@@ -200,14 +210,14 @@ function formatAnimeProviderError(provider: string, err: unknown): Error {
     (raw.includes("403") || raw.includes("JKAnime respondió"))
   ) {
     return new Error(
-      "JKAnime bloquea las peticiones desde el proxy web (HTTP 403). Usa AnimeAV1 en Mangora Web, o abre Mangora Desktop/Android para usar JKAnime directamente.",
+      "JKAnime bloquea las peticiones desde el proxy web (HTTP 403). Usa AnimeAV1 o TioAnime en Mangora Web, o abre Mangora Desktop/Android para usar JKAnime directamente.",
     );
   }
   return err instanceof Error ? err : new Error(raw);
 }
 
 export async function webGetAnimeHomeFeed(provider?: string | null): Promise<AnimeHomeFeedDto> {
-  const activeProv = provider === "jkanime" ? "jkanime" : "animeav1";
+  const activeProv = normalizeAnimeProvider(provider);
   const url = animeApiUrl("v1/anime/home");
   url.searchParams.set("provider", activeProv);
   let feed: AnimeHomeFeedDto;
@@ -236,7 +246,7 @@ export async function webSearchAnimeCatalog(
   query: string,
   page = 1,
 ): Promise<AnimeSearchResultDto> {
-  const activeProv = provider === "jkanime" ? "jkanime" : "animeav1";
+  const activeProv = normalizeAnimeProvider(provider);
   const url = animeApiUrl("v1/anime/search");
   url.searchParams.set("provider", activeProv);
   url.searchParams.set("q", query);
@@ -259,7 +269,7 @@ export async function webSearchAnimeCatalog(
 }
 
 export async function webGetAnimeDetails(provider: string, slug: string): Promise<AnimeDetailsDto> {
-  const activeProv = provider === "jkanime" ? "jkanime" : "animeav1";
+  const activeProv = normalizeAnimeProvider(provider);
   const url = animeApiUrl("v1/anime/details");
   url.searchParams.set("provider", activeProv);
   url.searchParams.set("slug", slug);
@@ -362,7 +372,7 @@ interface WorkerMirror {
 }
 
 interface WorkerResolveResponse {
-  kind: "Hls" | "Mp4" | "Embed";
+  kind: "Hls" | "Mp4";
   streamUrl: string;
   directUrl: string;
   referer: string;
@@ -374,6 +384,8 @@ interface WebPlaybackSession {
   generation: number;
   provider: string;
   providerLabel: string;
+  sourceProvider: string;
+  sourceProviderLabel: string;
   slug: string;
   title: string;
   coverUrl: string | null;
@@ -388,13 +400,29 @@ interface WebPlaybackSession {
   rawMirrors: WorkerMirror[];
   mirrors: AnimeMirrorDto[];
   mirrorIndex: number;
-  kind: "Hls" | "Mp4" | "Embed";
+  kind: "Hls" | "Mp4";
   streamUrl: string;
   watchUrl: string;
 }
 
 let activeSession: WebPlaybackSession | null = null;
 let generationSeq = 0;
+let cachedAv1Mp4Support: boolean | null = null;
+
+function browserSupportsAv1Mp4(): boolean {
+  if (cachedAv1Mp4Support !== null) return cachedAv1Mp4Support;
+  if (typeof document === "undefined") {
+    cachedAv1Mp4Support = true;
+    return true;
+  }
+  try {
+    const probe = document.createElement("video");
+    cachedAv1Mp4Support = probe.canPlayType('video/mp4; codecs="av01.0.05M.08"') !== "";
+  } catch {
+    cachedAv1Mp4Support = false;
+  }
+  return cachedAv1Mp4Support;
+}
 
 function hlsLocalScriptUrl(): string {
   return new URL("./hls.min.js", baseHref()).href;
@@ -430,8 +458,8 @@ function sessionToSnapshot(sess: WebPlaybackSession): AnimePlaybackSnapshotDto {
     animeType: sess.animeType,
     score: sess.score,
     ownerProvider: sess.provider,
-    sourceProvider: sess.provider,
-    sourceProviderLabel: sess.providerLabel,
+    sourceProvider: sess.sourceProvider,
+    sourceProviderLabel: sess.sourceProviderLabel,
     episodeIndex: sess.episodeIndex,
     episodeNumber: epNumber,
     episodes: sess.episodes,
@@ -450,8 +478,12 @@ function sessionToSnapshot(sess: WebPlaybackSession): AnimePlaybackSnapshotDto {
 
 function isDirectExtractable(m: WorkerMirror): boolean {
   const url = m.embedUrl.toLowerCase();
-  const srv = m.serverName.toLowerCase();
+  const srv = m.serverName.trim().toLowerCase();
   return (
+    srv.includes("voe") ||
+    url.includes("voe.sx/") ||
+    srv === "yourupload" ||
+    url.includes("yourupload.com/embed/") ||
     url.includes("mp4upload.com/embed-") ||
     srv === "mp4upload" ||
     url.includes("zilla-networks.com/play/") ||
@@ -460,23 +492,36 @@ function isDirectExtractable(m: WorkerMirror): boolean {
   );
 }
 
-function directPriority(m: WorkerMirror): number {
+function isMirrorCompatibleWithBrowser(m: WorkerMirror, sourceProvider: string): boolean {
   const url = m.embedUrl.toLowerCase();
-  const srv = m.serverName.toLowerCase();
-  if (url.includes("mp4upload.com/embed-") || srv === "mp4upload") return 0;
-  if (url.includes("/jkplayer/")) return 1;
-  if (url.includes("zilla-networks.com/play/") || srv === "hls") return 2;
-  return 10;
+  const srv = m.serverName.trim().toLowerCase();
+  if (!url || url.includes("embed-undef") || !isDirectExtractable(m)) return false;
+  if (
+    !browserSupportsAv1Mp4() &&
+    sourceProvider === "animeav1" &&
+    (url.includes("mp4upload.com/embed-") || srv === "mp4upload")
+  ) {
+    return false;
+  }
+  return true;
 }
 
-function embedFallbackPriority(m: WorkerMirror): number {
+function directPriority(m: WorkerMirror, supportsAv1: boolean): number {
   const url = m.embedUrl.toLowerCase();
-  const srv = m.serverName.toLowerCase();
-  if (url.includes("zilla-networks.com")) return 99;
-  if (srv.includes("upnshare") || url.includes("uns.bio")) return 0;
-  if (srv.includes("byse") || url.includes("byselapuix")) return 1;
-  if (srv.includes("voe") || url.includes("voe.sx")) return 2;
-  return 3;
+  const srv = m.serverName.trim().toLowerCase();
+  if (srv.includes("voe") || url.includes("voe.sx/")) return 0;
+  if (supportsAv1) {
+    if (url.includes("mp4upload.com/embed-") || srv === "mp4upload") return 1;
+    if (srv === "yourupload" || url.includes("yourupload.com/embed/")) return 2;
+    if (url.includes("/jkplayer/")) return 3;
+    if (url.includes("zilla-networks.com/play/") || srv === "hls") return 4;
+  } else {
+    if (srv === "yourupload" || url.includes("yourupload.com/embed/")) return 1;
+    if (url.includes("/jkplayer/")) return 2;
+    if (url.includes("zilla-networks.com/play/") || srv === "hls") return 3;
+    if (url.includes("mp4upload.com/embed-") || srv === "mp4upload") return 4;
+  }
+  return 10;
 }
 
 function isZillaMirror(m: WorkerMirror): boolean {
@@ -491,47 +536,55 @@ function mirrorIdentityMatches(a: WorkerMirror, b: WorkerMirror): boolean {
   );
 }
 
-async function resolveEpisodeMirrors(
-  provider: string,
-  slug: string,
-  episodeNumber: string,
-  preferredVariant: string,
-): Promise<{
+function normalizeMatchTitle(raw: string): string {
+  return raw
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+interface ResolvedEpisodeSelection {
+  sourceProvider: string;
   rawMirrors: WorkerMirror[];
   mirrors: AnimeMirrorDto[];
   mirrorIndex: number;
   resolved: WorkerResolveResponse;
-}> {
+}
+
+async function resolveFromProvider(
+  sourceProvider: string,
+  slug: string,
+  episodeNumber: string,
+  preferredVariant: string,
+): Promise<ResolvedEpisodeSelection | null> {
   const mirrorsUrl = animeApiUrl("v1/anime/mirrors");
-  mirrorsUrl.searchParams.set("provider", provider);
+  mirrorsUrl.searchParams.set("provider", sourceProvider);
   mirrorsUrl.searchParams.set("slug", slug);
   mirrorsUrl.searchParams.set("ep", episodeNumber);
 
   const data = await fetchJson<{ mirrors: WorkerMirror[] }>(mirrorsUrl);
-  const rawMirrors = (data.mirrors ?? []).filter(
-    (m) => !m.embedUrl.toLowerCase().includes("embed-undef"),
+  const compatible = (data.mirrors ?? []).filter((m) =>
+    isMirrorCompatibleWithBrowser(m, sourceProvider),
   );
-  if (rawMirrors.length === 0) {
-    throw new Error("No hay servidores disponibles para este episodio.");
-  }
+  if (compatible.length === 0) return null;
 
   const pref = preferredVariant.trim().toUpperCase() === "DUB" ? "DUB" : "SUB";
-  const ordered = [...rawMirrors].sort((a, b) => {
+  const supportsAv1 = browserSupportsAv1Mp4();
+  const ordered = [...compatible].sort((a, b) => {
     const aPref = a.variant === pref ? 0 : 1;
     const bPref = b.variant === pref ? 0 : 1;
     if (aPref !== bPref) return aPref - bPref;
-    const aDirect = isDirectExtractable(a) ? directPriority(a) : 10 + embedFallbackPriority(a);
-    const bDirect = isDirectExtractable(b) ? directPriority(b) : 10 + embedFallbackPriority(b);
-    return aDirect - bDirect;
+    return directPriority(a, supportsAv1) - directPriority(b, supportsAv1);
   });
 
   let zillaFailed = false;
-
   const tryDirect = async (
     candidates: WorkerMirror[],
   ): Promise<{ mirror: WorkerMirror; resolved: WorkerResolveResponse } | null> => {
     for (const m of candidates) {
-      if (!isDirectExtractable(m)) continue;
       if (zillaFailed && isZillaMirror(m)) continue;
       try {
         const resolveUrl = animeApiUrl("v1/anime/resolve");
@@ -539,6 +592,7 @@ async function resolveEpisodeMirrors(
         resolveUrl.searchParams.set("referer", m.referer);
         resolveUrl.searchParams.set("server", m.serverName);
         const resolved = await fetchJson<WorkerResolveResponse>(resolveUrl, 16000);
+        if (resolved.kind !== "Hls" && resolved.kind !== "Mp4") continue;
         return { mirror: m, resolved };
       } catch {
         if (isZillaMirror(m)) {
@@ -549,44 +603,10 @@ async function resolveEpisodeMirrors(
     return null;
   };
 
-  const findEmbedCandidate = (candidates: WorkerMirror[]): WorkerMirror | undefined =>
-    [...candidates]
-      .filter((m) => !isZillaMirror(m))
-      .sort((a, b) => embedFallbackPriority(a) - embedFallbackPriority(b))[0];
-
-  const asEmbed = (m: WorkerMirror): { mirror: WorkerMirror; resolved: WorkerResolveResponse } => ({
-    mirror: m,
-    resolved: {
-      kind: "Embed",
-      streamUrl: m.embedUrl,
-      directUrl: m.embedUrl,
-      referer: m.referer,
-      serverName: m.serverName,
-      quality: null,
-    },
-  });
-
   const prefMirrors = ordered.filter((m) => m.variant === pref);
   const otherMirrors = ordered.filter((m) => m.variant !== pref);
-
-  // 1. Direct extraction in preferred variant
-  let selection = await tryDirect(prefMirrors);
-
-  // 2. Non-Zilla embed fallback in preferred variant
-  if (!selection) {
-    const embedPref = findEmbedCandidate(prefMirrors);
-    if (embedPref) selection = asEmbed(embedPref);
-  }
-
-  // 3. Direct extraction in the other variant
-  if (!selection) {
-    selection = await tryDirect(otherMirrors);
-  }
-
-  // 4. Non-Zilla embed fallback in the other variant (or ordered[0] as last resort)
-  if (!selection) {
-    selection = asEmbed(findEmbedCandidate(otherMirrors) ?? ordered[0]);
-  }
+  const selection = (await tryDirect(prefMirrors)) ?? (await tryDirect(otherMirrors));
+  if (!selection) return null;
 
   const finalChosen = selection.mirror;
   const hasNonZilla = ordered.some((m) => !isZillaMirror(m));
@@ -606,6 +626,7 @@ async function resolveEpisodeMirrors(
   );
 
   return {
+    sourceProvider,
     rawMirrors: filteredRawMirrors,
     mirrors,
     mirrorIndex: foundIndex >= 0 ? foundIndex : 0,
@@ -613,10 +634,61 @@ async function resolveEpisodeMirrors(
   };
 }
 
+async function resolveEpisodeMirrors(
+  ownerProvider: string,
+  slug: string,
+  title: string,
+  episodeNumber: string,
+  preferredVariant: string,
+): Promise<ResolvedEpisodeSelection> {
+  try {
+    const primary = await resolveFromProvider(ownerProvider, slug, episodeNumber, preferredVariant);
+    if (primary) return primary;
+  } catch {
+    // Allow cross-provider fallback below
+  }
+
+  if (ownerProvider !== "jkanime") {
+    const altProvider = ownerProvider === "tioanime" ? "animeav1" : "tioanime";
+    try {
+      const sameSlug = await resolveFromProvider(altProvider, slug, episodeNumber, preferredVariant);
+      if (sameSlug) return sameSlug;
+    } catch {
+      // Slug may differ across providers; try title lookup below
+    }
+
+    const cleanTitle = title.trim();
+    if (cleanTitle) {
+      try {
+        const searchRes = await webSearchAnimeCatalog(altProvider, cleanTitle, 1);
+        const normTarget = normalizeMatchTitle(cleanTitle);
+        const bestMatch =
+          searchRes.items.find((item) => normalizeMatchTitle(item.title) === normTarget) ??
+          searchRes.items[0];
+        if (bestMatch && bestMatch.slug && bestMatch.slug !== slug) {
+          const matched = await resolveFromProvider(
+            altProvider,
+            bestMatch.slug,
+            episodeNumber,
+            preferredVariant,
+          );
+          if (matched) return matched;
+        }
+      } catch {
+        // Ignore fallback search failure
+      }
+    }
+  }
+
+  throw new Error(
+    "No se encontró un servidor sin anuncios compatible con este navegador para este episodio.",
+  );
+}
+
 export async function webStartAnimePlayback(
   request: StartAnimePlaybackRequest,
 ): Promise<AnimePlaybackSnapshotDto> {
-  const provider = request.provider === "jkanime" ? "jkanime" : "animeav1";
+  const provider = normalizeAnimeProvider(request.provider);
   const details = await webGetAnimeDetails(provider, request.slug);
   const episodes: AnimePlaybackEpisodeItem[] =
     details.episodes.length > 0
@@ -635,9 +707,10 @@ export async function webStartAnimePlayback(
   const episodeNumber = episodes[episodeIndex].number;
   const preferredVariant = request.preferredVariant ?? "sub";
 
-  const { rawMirrors, mirrors, mirrorIndex, resolved } = await resolveEpisodeMirrors(
+  const { sourceProvider, rawMirrors, mirrors, mirrorIndex, resolved } = await resolveEpisodeMirrors(
     provider,
     details.slug,
+    details.title,
     episodeNumber,
     preferredVariant,
   );
@@ -660,6 +733,8 @@ export async function webStartAnimePlayback(
     generation: generationSeq,
     provider,
     providerLabel: details.providerLabel,
+    sourceProvider,
+    sourceProviderLabel: providerLabelFor(sourceProvider),
     slug: details.slug,
     title: details.title,
     coverUrl: details.coverUrl,
@@ -688,9 +763,10 @@ export async function webSwitchAnimeEpisode(episodeIndex: number): Promise<Anime
     throw new Error("Episodio fuera de rango.");
   }
   const ep = activeSession.episodes[episodeIndex];
-  const { rawMirrors, mirrors, mirrorIndex, resolved } = await resolveEpisodeMirrors(
+  const { sourceProvider, rawMirrors, mirrors, mirrorIndex, resolved } = await resolveEpisodeMirrors(
     activeSession.provider,
     activeSession.slug,
+    activeSession.title,
     ep.number,
     activeSession.preferredVariant,
   );
@@ -711,6 +787,8 @@ export async function webSwitchAnimeEpisode(episodeIndex: number): Promise<Anime
   activeSession = {
     ...activeSession,
     generation: generationSeq,
+    sourceProvider,
+    sourceProviderLabel: providerLabelFor(sourceProvider),
     episodeIndex,
     rawMirrors,
     mirrors,
@@ -733,33 +811,13 @@ export async function webSwitchAnimeMirror(
   const mirror = activeSession.rawMirrors[mirrorIndex];
   if (!mirror) throw new Error("Servidor no disponible.");
 
-  let resolved: WorkerResolveResponse;
-  if (isDirectExtractable(mirror)) {
-    try {
-      const resolveUrl = animeApiUrl("v1/anime/resolve");
-      resolveUrl.searchParams.set("embed", mirror.embedUrl);
-      resolveUrl.searchParams.set("referer", mirror.referer);
-      resolveUrl.searchParams.set("server", mirror.serverName);
-      resolved = await fetchJson<WorkerResolveResponse>(resolveUrl, 16000);
-    } catch {
-      resolved = {
-        kind: "Embed",
-        streamUrl: mirror.embedUrl,
-        directUrl: mirror.embedUrl,
-        referer: mirror.referer,
-        serverName: mirror.serverName,
-        quality: null,
-      };
-    }
-  } else {
-    resolved = {
-      kind: "Embed",
-      streamUrl: mirror.embedUrl,
-      directUrl: mirror.embedUrl,
-      referer: mirror.referer,
-      serverName: mirror.serverName,
-      quality: null,
-    };
+  const resolveUrl = animeApiUrl("v1/anime/resolve");
+  resolveUrl.searchParams.set("embed", mirror.embedUrl);
+  resolveUrl.searchParams.set("referer", mirror.referer);
+  resolveUrl.searchParams.set("server", mirror.serverName);
+  const resolved = await fetchJson<WorkerResolveResponse>(resolveUrl, 16000);
+  if (resolved.kind !== "Hls" && resolved.kind !== "Mp4") {
+    throw new Error("Este servidor no ofrece reproducción directa sin anuncios.");
   }
 
   generationSeq += 1;

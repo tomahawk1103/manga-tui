@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Heart, Play, RefreshCw, Search, Tv } from "l
 import { CoverImage } from "../components/CoverImage";
 import { getAnimeHomeFeed, searchAnimeCatalog } from "../lib/tauri";
 import type {
+  AnimeProviderId,
   AnimeSelection,
   AnimeSummaryDto,
   InitialAppState,
@@ -14,7 +15,7 @@ interface AnimeExploreViewProps {
   appState: InitialAppState;
   isTauri: boolean;
   focusSearch?: boolean;
-  onSelectProvider: (provider: "animeav1" | "jkanime") => void;
+  onSelectProvider: (provider: AnimeProviderId) => void;
   onOpenAnime: (anime: AnimeSelection) => void;
   onStartPlayback: (req: StartAnimePlaybackRequest) => void;
   onToggleFavorite: (payload: ToggleAnimeFavoritePayload) => Promise<void>;
@@ -32,7 +33,22 @@ export function AnimeExploreView({
   onToggleFavorite,
 }: AnimeExploreViewProps) {
   const isEn = appState.uiLanguage === "en";
-  const activeProvider = appState.animeProvider === "jkanime" ? "jkanime" : "animeav1";
+  const activeProvider: AnimeProviderId = isTauri
+    ? appState.animeProvider === "jkanime"
+      ? "jkanime"
+      : "animeav1"
+    : appState.animeProvider === "tioanime"
+      ? "tioanime"
+      : "animeav1";
+  const providerOptions = isTauri
+    ? ([
+        { id: "animeav1", label: "AnimeAV1" },
+        { id: "jkanime", label: "JKAnime" },
+      ] as const)
+    : ([
+        { id: "animeav1", label: "AnimeAV1" },
+        { id: "tioanime", label: "TioAnime" },
+      ] as const);
   const [query, setQuery] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
   const [page, setPage] = useState(1);
@@ -102,9 +118,13 @@ export function AnimeExploreView({
               <em className="not-italic text-[var(--red-text)]">Anime</em>
             </h1>
             <p className="mt-1 text-sm text-[var(--muted)]">
-              {isEn
-                ? "Search AnimeAV1 and JKAnime directly with instant episode playback."
-                : "Busca series, películas y OVAs en AnimeAV1 y JKAnime con reproducción directa."}
+              {isTauri
+                ? isEn
+                  ? "Search AnimeAV1 and JKAnime directly with instant episode playback."
+                  : "Busca series, películas y OVAs en AnimeAV1 y JKAnime con reproducción directa."
+                : isEn
+                  ? "Search AnimeAV1 and TioAnime directly with instant episode playback."
+                  : "Busca series, películas y OVAs en AnimeAV1 y TioAnime con reproducción directa."}
             </p>
           </div>
 
@@ -113,12 +133,7 @@ export function AnimeExploreView({
             aria-label={isEn ? "Select anime provider" : "Elegir proveedor de anime"}
             className="inline-flex border-2 border-[var(--ink)] bg-[var(--paper)]"
           >
-            {(
-              [
-                { id: "animeav1", label: "AnimeAV1" },
-                { id: "jkanime", label: "JKAnime" },
-              ] as const
-            ).map((prov) => (
+            {providerOptions.map((prov) => (
               <button
                 key={prov.id}
                 type="button"

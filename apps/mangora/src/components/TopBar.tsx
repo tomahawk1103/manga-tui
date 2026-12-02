@@ -60,7 +60,12 @@ export function TopBar({
   const t = getTranslations(uiLanguage);
   const currentProvider = availableProviders.find((p) => p.id === activeProvider);
   const isAnime = mediaMode === "anime";
-  const animeProviderLabel = animeProvider === "jkanime" ? "JKAnime" : "AnimeAV1";
+  const animeProviderLabel =
+    animeProvider === "jkanime"
+      ? "JKAnime"
+      : animeProvider === "tioanime"
+        ? "TioAnime"
+        : "AnimeAV1";
 
   return (
     <header className="ink-bar safe-top-bar flex shrink-0 items-center justify-between gap-2 border-b-2 border-[var(--ink)] px-3 pb-2.5 text-xs sm:gap-4 sm:px-6">

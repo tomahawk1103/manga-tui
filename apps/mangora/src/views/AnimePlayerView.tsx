@@ -56,6 +56,42 @@ function getWindowHls(): HlsConstructor | undefined {
   return (window as unknown as { Hls?: HlsConstructor }).Hls;
 }
 
+function prefersNativeHls(video: HTMLVideoElement): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent;
+  const isAppleSafari =
+    /Safari/i.test(ua) &&
+    !/Chrome|Chromium|CriOS|FxiOS|EdgiOS|OPiOS|Android/i.test(ua);
+  return isAppleSafari && video.canPlayType("application/vnd.apple.mpegurl") !== "";
+}
+
+function toggleVideoFullscreen(video: HTMLVideoElement): void {
+  const doc = document as Document & {
+    webkitFullscreenElement?: Element | null;
+    webkitExitFullscreen?: () => Promise<void>;
+  };
+  const v = video as HTMLVideoElement & {
+    webkitEnterFullscreen?: () => void;
+    webkitRequestFullscreen?: () => Promise<void>;
+    webkitDisplayingFullscreen?: boolean;
+  };
+  if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+    (document.exitFullscreen?.() ?? doc.webkitExitFullscreen?.())?.catch(() => {});
+    return;
+  }
+  if (typeof v.requestFullscreen === "function") {
+    v.requestFullscreen().catch(() => {
+      v.webkitEnterFullscreen?.();
+    });
+    return;
+  }
+  if (typeof v.webkitEnterFullscreen === "function") {
+    v.webkitEnterFullscreen();
+  } else {
+    v.webkitRequestFullscreen?.().catch(() => {});
+  }
+}
+
 function loadHlsScript(scriptUrl: string): Promise<HlsConstructor | undefined> {
   const existing = getWindowHls();
   if (existing) return Promise.resolve(existing);
@@ -99,7 +135,6 @@ export function AnimePlayerView({
   const snapshotRef = useRef<AnimePlaybackSnapshotDto | null>(null);
   const readyRef = useRef(false);
   const markedWatchedRef = useRef<Set<string>>(new Set());
-  const embedOpenedAtRef = useRef<number>(Date.now());
 
   const [snapshot, setSnapshot] = useState<AnimePlaybackSnapshotDto | null>(null);
   const [loading, setLoading] = useState(true);
@@ -114,7 +149,6 @@ export function AnimePlayerView({
 
   useEffect(() => {
     if (!snapshot) return;
-    embedOpenedAtRef.current = Date.now();
     const watchedByProgress =
       snapshot.durationSeconds > 0 &&
       snapshot.positionSeconds / snapshot.durationSeconds >= 0.85;
@@ -179,16 +213,12 @@ export function AnimePlayerView({
   }, []);
 
   const handleClose = useCallback(async () => {
-    const snap = snapshotRef.current;
     await persistProgressNow();
-    if (snap?.kind === "Embed" && Date.now() - embedOpenedAtRef.current >= 12 * 60 * 1000) {
-      await setEpisodeWatched(snap, true);
-    }
     hlsRef.current?.destroy();
     hlsRef.current = null;
     await stopAnimePlayback().catch(() => {});
     onClose();
-  }, [onClose, persistProgressNow, setEpisodeWatched]);
+  }, [onClose, persistProgressNow]);
 
   useEffect(() => {
     let active = true;
@@ -263,7 +293,7 @@ export function AnimePlayerView({
   }, [busy, isEn]);
 
   useEffect(() => {
-    if (!snapshot || snapshot.kind === "Embed") return;
+    if (!snapshot) return;
     const video = videoRef.current;
     if (!video) return;
 
@@ -288,6 +318,11 @@ export function AnimePlayerView({
 
     const attachMedia = async () => {
       if (snapshot.kind === "Hls") {
+        if (prefersNativeHls(video)) {
+          video.src = snapshot.streamUrl;
+          video.play().catch(() => {});
+          return;
+        }
         const Hls = await loadHlsScript(snapshot.hlsScriptUrl);
         if (cancelled) return;
         if (Hls?.isSupported()) {
@@ -297,9 +332,15 @@ export function AnimePlayerView({
             video.play().catch(() => {});
           });
           instance.on(Hls.Events.ERROR, (_ev, data) => {
-            if (data?.fatal && snapshotRef.current?.generation === generation) {
-              void tryFallbackMirror();
+            if (!data?.fatal || snapshotRef.current?.generation !== generation) return;
+            if (video.canPlayType("application/vnd.apple.mpegurl") !== "") {
+              instance.destroy();
+              if (hlsRef.current === instance) hlsRef.current = null;
+              video.src = snapshot.streamUrl;
+              video.play().catch(() => {});
+              return;
             }
+            void tryFallbackMirror();
           });
           instance.loadSource(snapshot.streamUrl);
           instance.attachMedia(video);
@@ -334,9 +375,6 @@ export function AnimePlayerView({
       setStatusText(isEn ? "Switching episode..." : "Cambiando episodio...");
       try {
         await persistProgressNow();
-        if (snapshot.kind === "Embed" && episodeIndex > snapshot.episodeIndex) {
-          await setEpisodeWatched(snapshot, true);
-        }
         const updated = await switchAnimeEpisode(episodeIndex);
         triedMirrorsRef.current = new Set([updated.mirrorIndex]);
         setSnapshot(updated);
@@ -347,7 +385,7 @@ export function AnimePlayerView({
         setBusy(false);
       }
     },
-    [busy, isEn, persistProgressNow, setEpisodeWatched, snapshot],
+    [busy, isEn, persistProgressNow, snapshot],
   );
 
   const handleSelectMirror = useCallback(
@@ -382,8 +420,9 @@ export function AnimePlayerView({
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, select, textarea")) return;
 
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
       if (event.key === "Escape") {
-        if (document.fullscreenElement) return;
+        if (doc.fullscreenElement || doc.webkitFullscreenElement) return;
         event.preventDefault();
         void handleClose();
         return;
@@ -401,11 +440,7 @@ export function AnimePlayerView({
           break;
         case "f":
           event.preventDefault();
-          if (document.fullscreenElement) {
-            document.exitFullscreen().catch(() => {});
-          } else {
-            video.requestFullscreen().catch(() => {});
-          }
+          toggleVideoFullscreen(video);
           break;
         case "m":
           event.preventDefault();
@@ -555,16 +590,16 @@ export function AnimePlayerView({
                   <MonitorPlay className="h-3.5 w-3.5" />
                   <span>VLC</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => void handleLaunchExternal("web")}
+                  className="inline-flex cursor-pointer items-center gap-1 border border-[var(--line)] px-2.5 py-1.5 font-mono-editorial text-[11px] font-bold hover:bg-[var(--red)] hover:text-white"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>{isEn ? "Web Player" : "Navegador"}</span>
+                </button>
               </>
             )}
-            <button
-              type="button"
-              onClick={() => void handleLaunchExternal("web")}
-              className="inline-flex cursor-pointer items-center gap-1 border border-[var(--line)] px-2.5 py-1.5 font-mono-editorial text-[11px] font-bold hover:bg-[var(--red)] hover:text-white"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              <span>{isEn ? "Web Player" : "Navegador"}</span>
-            </button>
           </div>
         )}
       </header>
@@ -590,15 +625,6 @@ export function AnimePlayerView({
               {isEn ? "Back to details" : "Volver"}
             </button>
           </div>
-        ) : snapshot?.kind === "Embed" ? (
-          <iframe
-            key={`${snapshot.generation}-${snapshot.streamUrl}`}
-            src={snapshot.streamUrl}
-            title={`${snapshot.title} · Ep. ${snapshot.episodeNumber}`}
-            allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-            allowFullScreen
-            className="aspect-video h-full max-h-full w-full max-w-6xl border-2 border-[var(--ink)] bg-black shadow-[0_0_48px_rgba(0,0,0,0.9)]"
-          />
         ) : (
           <video
             ref={videoRef}
@@ -609,7 +635,7 @@ export function AnimePlayerView({
             onError={() => {
               if (videoRef.current?.error) void tryFallbackMirror();
             }}
-            className="max-h-full max-w-full border-2 border-[var(--ink)] bg-black shadow-[0_0_48px_rgba(0,0,0,0.9)]"
+            className="aspect-video max-h-full w-full max-w-6xl border-2 border-[var(--ink)] bg-black object-contain shadow-[0_0_48px_rgba(0,0,0,0.9)]"
           />
         )}
       </div>
@@ -690,17 +716,15 @@ export function AnimePlayerView({
                 ))}
               </select>
 
-              {snapshot.kind !== "Embed" && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => seekBy(85)}
-                  className="editorial-btn-secondary min-h-[38px] px-3 py-1 font-mono-editorial text-xs"
-                >
-                  <FastForward className="h-3.5 w-3.5" />
-                  <span>+85s Intro</span>
-                </button>
-              )}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => seekBy(85)}
+                className="editorial-btn-secondary min-h-[38px] px-3 py-1 font-mono-editorial text-xs"
+              >
+                <FastForward className="h-3.5 w-3.5" />
+                <span>+85s Intro</span>
+              </button>
             </div>
           </div>
 

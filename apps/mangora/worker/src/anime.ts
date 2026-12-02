@@ -2,6 +2,7 @@ const ANIMEAV1_ORIGIN = "https://animeav1.com";
 const ANIMEAV1_CDN = "https://cdn.animeav1.com";
 const JKANIME_ORIGIN = "https://jkanime.net";
 const JKANIME_THUMB_CDN = "https://cdn.jkdesa.com/assets/images/animes/video/image_thumb/";
+const TIOANIME_ORIGIN = "https://tioanime.com";
 const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36";
 
@@ -399,9 +400,11 @@ interface RawMirror {
 
 function av1MirrorPriority(server: string): number {
   const lower = server.trim().toLowerCase();
-  if (lower === "hls") return 0;
+  if (lower.includes("voe")) return 0;
   if (lower === "mp4upload") return 1;
-  return 2;
+  if (lower === "yourupload") return 2;
+  if (lower === "hls") return 3;
+  return 10;
 }
 
 async function animeAv1Mirrors(slug: string, ep: string): Promise<RawMirror[]> {
@@ -866,6 +869,324 @@ async function jkAnimeMirrors(slug: string, ep: string): Promise<RawMirror[]> {
 }
 
 // ============================================================================
+// TioAnime Provider
+// ============================================================================
+
+function tioAbsUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  let t = raw.trim();
+  if (!t) return null;
+  if (t.startsWith("//")) t = `https:${t}`;
+  if (t.startsWith("http://tioanime.com/")) {
+    t = t.replace("http://tioanime.com/", "https://tioanime.com/");
+  }
+  if (t.startsWith("http://www.tioanime.com/")) {
+    t = t.replace("http://www.tioanime.com/", "https://www.tioanime.com/");
+  }
+  if (t.startsWith("https://") || t.startsWith("http://")) return t;
+  if (t.startsWith("/")) return `${TIOANIME_ORIGIN}${t}`;
+  return `${TIOANIME_ORIGIN}/${t}`;
+}
+
+async function fetchTioHtml(url: string): Promise<string> {
+  const resp = await fetchTimeout(url, {
+    headers: {
+      "User-Agent": BROWSER_UA,
+      Referer: `${TIOANIME_ORIGIN}/`,
+      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
+    },
+  });
+  if (!resp.ok) throw new Error(`TioAnime respondió ${resp.status}`);
+  return resp.text();
+}
+
+function tioParseStatus(raw: string): string {
+  const lower = raw.trim().toLowerCase();
+  if (lower.includes("en emision") || lower.includes("en emisión")) return "Ongoing";
+  if (lower.includes("finalizado") || lower.includes("concluido")) return "Completed";
+  if (lower.includes("proximamente") || lower.includes("próximamente")) return "Upcoming";
+  return "Unknown";
+}
+
+function tioParseType(raw: string): string {
+  const lower = raw.trim().toLowerCase();
+  if (lower.includes("pelicula") || lower.includes("película") || lower.includes("movie")) return "Movie";
+  if (lower.includes("ova")) return "Ova";
+  if (lower.includes("especial") || lower.includes("special")) return "Special";
+  if (lower.includes("ona")) return "Ona";
+  return "Tv";
+}
+
+function tioMirrorPriority(m: RawMirror): number {
+  const name = m.serverName.trim().toLowerCase();
+  const url = m.embedUrl.toLowerCase();
+  if (name === "voe" || url.includes("voe.sx/")) return 0;
+  if (name === "yourupload" || url.includes("yourupload.com/embed/")) return 1;
+  if (name === "mp4upload" || url.includes("mp4upload.com/embed-")) return 2;
+  return 10;
+}
+
+function parseTioAnimeCards(requestUrl: URL, html: string): Array<Record<string, unknown>> {
+  const items: Array<Record<string, unknown>> = [];
+  const seen = new Set<string>();
+  const matches = html.matchAll(/<article[^>]+class="[^"]*\banime\b[^"]*"[^>]*>[\s\S]*?<\/article>/gi);
+  for (const m of matches) {
+    const block = m[0];
+    const href = block.match(/<a[^>]+href=["']([^"']*\/anime\/[^"']+)["']/i)?.[1];
+    if (!href) continue;
+    const slugMatch = href.match(/\/anime\/([^"/?#]+)/i);
+    const slug = slugMatch?.[1]?.trim();
+    if (!slug || seen.has(slug)) continue;
+    seen.add(slug);
+
+    const titleRaw = block.match(/<h3[^>]+class="[^"]*title[^"]*"[^>]*>([\s\S]*?)<\/h3>/i)?.[1];
+    const title = (titleRaw ? plainText(titleRaw) : "") || slug;
+    const imgRaw = block.match(/<img[^>]+(?:data-src|src)=["']([^"']+)["']/i)?.[1];
+    const coverUrl = proxyCover(requestUrl, tioAbsUrl(imgRaw), "tioanime");
+    const typeRaw = block.match(/<span[^>]+class="[^"]*anime-type[^"]*"[^>]*>([\s\S]*?)<\/span>/i)?.[1];
+
+    items.push({
+      id: slug,
+      slug,
+      title,
+      synopsis: null,
+      coverUrl,
+      animeType: typeRaw ? tioParseType(plainText(typeRaw)) : "Tv",
+      status: "Unknown",
+      provider: "tioanime",
+      providerLabel: "TioAnime",
+      isFavorite: false,
+    });
+  }
+  return items;
+}
+
+async function tioAnimeHome(requestUrl: URL) {
+  const html = await fetchTioHtml(`${TIOANIME_ORIGIN}/`);
+  const recentEpisodes: Array<Record<string, unknown>> = [];
+  const seenEp = new Set<string>();
+
+  const epMatches = html.matchAll(/<article[^>]+class="[^"]*\bepisode\b[^"]*"[^>]*>[\s\S]*?<\/article>/gi);
+  for (const m of epMatches) {
+    const block = m[0];
+    const href = block.match(/<a[^>]+href=["']([^"']*\/ver\/[^"']+)["']/i)?.[1];
+    if (!href) continue;
+    const verMatch = href.match(/\/ver\/([^"/?#]+)/i);
+    const verSeg = verMatch?.[1]?.trim();
+    if (!verSeg) continue;
+    const epSplit = verSeg.match(/^(.*)-(\d+(?:\.\d+)?)$/);
+    if (!epSplit) continue;
+    const slug = epSplit[1].trim();
+    const episodeNumber = epSplit[2].trim();
+    if (!slug || !episodeNumber) continue;
+
+    const epKey = `${slug}::${episodeNumber}`;
+    if (seenEp.has(epKey)) continue;
+    seenEp.add(epKey);
+
+    const rawTitle = plainText(block.match(/<h3[^>]+class="[^"]*title[^"]*"[^>]*>([\s\S]*?)<\/h3>/i)?.[1] ?? slug);
+    const epSuffix = ` ${episodeNumber}`;
+    const animeTitle = rawTitle.endsWith(epSuffix)
+      ? rawTitle.slice(0, -epSuffix.length).trim()
+      : rawTitle;
+    const imgRaw = block.match(/<img[^>]+(?:data-src|src)=["']([^"']+)["']/i)?.[1];
+
+    recentEpisodes.push({
+      animeId: slug,
+      slug,
+      animeTitle: animeTitle || slug,
+      episodeNumber,
+      airedLabel: null,
+      coverUrl: proxyCover(requestUrl, tioAbsUrl(imgRaw), "tioanime"),
+      provider: "tioanime",
+      providerLabel: "TioAnime",
+      isFavorite: false,
+    });
+  }
+
+  let recommendations = parseTioAnimeCards(requestUrl, html);
+  if (recommendations.length === 0) {
+    const seenRec = new Set<string>();
+    recommendations = recentEpisodes
+      .filter((ep) => {
+        const s = String(ep.slug);
+        if (seenRec.has(s)) return false;
+        seenRec.add(s);
+        return true;
+      })
+      .map((ep) => ({
+        id: ep.slug,
+        slug: ep.slug,
+        title: ep.animeTitle,
+        synopsis: null,
+        coverUrl: ep.coverUrl,
+        animeType: "Tv",
+        status: "Ongoing",
+        provider: "tioanime",
+        providerLabel: "TioAnime",
+        isFavorite: false,
+      }));
+  }
+
+  return {
+    provider: "tioanime",
+    providerLabel: "TioAnime",
+    recentEpisodes: recentEpisodes.slice(0, 32),
+    recommendations: recommendations.slice(0, 24),
+  };
+}
+
+async function tioAnimeSearch(requestUrl: URL, query: string, page: number) {
+  const safePage = Math.max(1, page);
+  const trimmed = query.trim();
+  const target = trimmed
+    ? `${TIOANIME_ORIGIN}/directorio?q=${encodeURIComponent(trimmed)}&p=${safePage}`
+    : `${TIOANIME_ORIGIN}/directorio?p=${safePage}`;
+  const html = await fetchTioHtml(target);
+  const items = parseTioAnimeCards(requestUrl, html);
+  const hasNext =
+    html.includes(`p=${safePage + 1}`) ||
+    /rel=["']next["']/i.test(html);
+
+  return {
+    provider: "tioanime",
+    items,
+    currentPage: safePage,
+    totalPages: hasNext ? safePage + 1 : safePage,
+    totalRecords: null,
+  };
+}
+
+async function tioAnimeDetails(requestUrl: URL, slug: string) {
+  const cleanSlug = slug.trim().replace(/^\/+|\/+$/g, "");
+  if (!cleanSlug || cleanSlug.includes("..")) throw new Error("Slug inválido");
+  const html = await fetchTioHtml(`${TIOANIME_ORIGIN}/anime/${encodeURIComponent(cleanSlug)}`);
+
+  let animeId = cleanSlug;
+  let infoTitle = "";
+  const infoMatch = html.match(/var\s+anime_info\s*=\s*(\[[^\]]+\])\s*;/i);
+  if (infoMatch) {
+    try {
+      const parsed = JSON.parse(infoMatch[1]) as unknown[];
+      if (parsed[0] != null && String(parsed[0]).trim()) animeId = String(parsed[0]).trim();
+      if (parsed[2] != null && String(parsed[2]).trim()) infoTitle = String(parsed[2]).trim();
+    } catch {
+      // Ignore malformed anime_info JSON
+    }
+  }
+
+  const h1Title = html.match(/<h1[^>]+class="[^"]*\btitle\b[^"]*"[^>]*>([\s\S]*?)<\/h1>/i)?.[1];
+  const title = (h1Title ? plainText(h1Title) : "") || infoTitle || cleanSlug;
+  const synopsisMatch = html.match(/<p[^>]+class="[^"]*sinopsis[^"]*"[^>]*>([\s\S]*?)<\/p>/i)?.[1];
+  const synopsis = synopsisMatch ? plainText(synopsisMatch) : "";
+
+  const genres: string[] = [];
+  for (const m of html.matchAll(/<a[^>]+href=["'][^"']*\/directorio\?genero=[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+    const g = plainText(m[1]);
+    if (g && !genres.includes(g)) genres.push(g);
+  }
+
+  const statusHtml = html.match(/<a[^>]+class="[^"]*\bbtn-status\b[^"]*"[^>]*>([\s\S]*?)<\/a>/i)?.[1]
+    ?? html.match(/<span[^>]+class="[^"]*\bfa-circle\b[^"]*"[^>]*>[\s\S]*?<\/span>([^<]+)/i)?.[1]
+    ?? "";
+  const status = statusHtml ? tioParseStatus(plainText(statusHtml)) : "Unknown";
+  const typeHtml = html.match(/<span[^>]+class="[^"]*anime-type[^"]*"[^>]*>([\s\S]*?)<\/span>/i)?.[1] ?? "";
+  const animeType = typeHtml ? tioParseType(plainText(typeHtml)) : "Tv";
+
+  const thumbImg = html.match(/<div[^>]+class="[^"]*\bthumb\b[^"]*"[\s\S]*?<img[^>]+src=["']([^"']+)["']/i)?.[1];
+  const rawCover =
+    tioAbsUrl(thumbImg) ??
+    (/^\d+$/.test(animeId) ? `${TIOANIME_ORIGIN}/uploads/portadas/${animeId}.jpg` : null);
+
+  const epNumbers: string[] = [];
+  const epMatch = html.match(/var\s+episodes\s*=\s*(\[[^\]]*\])\s*;/i);
+  if (epMatch) {
+    try {
+      const parsed = JSON.parse(epMatch[1]) as unknown[];
+      for (const raw of parsed) {
+        const s = raw != null ? String(raw).trim() : "";
+        if (s && !epNumbers.includes(s)) epNumbers.push(s);
+      }
+    } catch {
+      // Ignore malformed episodes JSON
+    }
+  }
+  epNumbers.sort((a, b) => Number(a) - Number(b));
+
+  const episodes = epNumbers.map((num) => ({
+    id: `${cleanSlug}-${num}`,
+    number: num,
+    title: null,
+    thumbnailUrl: null,
+    airedAt: null,
+    isWatched: false,
+    progressSeconds: 0,
+    durationSeconds: 0,
+  }));
+
+  return {
+    id: animeId,
+    slug: cleanSlug,
+    title,
+    synopsis,
+    coverUrl: proxyCover(requestUrl, rawCover, "tioanime"),
+    genres,
+    status,
+    animeType,
+    score: null,
+    malId: null,
+    episodesCount: episodes.length,
+    provider: "tioanime",
+    providerLabel: "TioAnime",
+    isFavorite: false,
+    watchedCount: 0,
+    nextEpisodeNumber: episodes[0]?.number ?? null,
+    episodes,
+  };
+}
+
+async function tioAnimeMirrors(slug: string, ep: string): Promise<RawMirror[]> {
+  const cleanSlug = slug.trim().replace(/^\/+|\/+$/g, "");
+  const cleanEp = ep.trim().replace(/^\/+|\/+$/g, "");
+  if (!cleanSlug || !cleanEp) throw new Error("Slug o episodio inválido");
+  const pageUrl = `${TIOANIME_ORIGIN}/ver/${encodeURIComponent(cleanSlug)}-${encodeURIComponent(cleanEp)}`;
+  const html = await fetchTioHtml(pageUrl);
+
+  const videosMatch = html.match(/var\s+videos\s*=\s*(\[[\s\S]*?\])\s*;/i);
+  if (!videosMatch) return [];
+
+  let entries: unknown[] = [];
+  try {
+    const parsed = JSON.parse(videosMatch[1]);
+    if (Array.isArray(parsed)) entries = parsed;
+  } catch {
+    return [];
+  }
+
+  const mirrors: RawMirror[] = [];
+  const seen = new Set<string>();
+  for (const row of entries) {
+    if (!Array.isArray(row) || row.length < 2) continue;
+    const serverName = String(row[0] ?? "").trim();
+    let embedUrl = String(row[1] ?? "").trim();
+    if (embedUrl.startsWith("//")) embedUrl = `https:${embedUrl}`;
+    if (!serverName || !embedUrl || !isPublicHttpUrl(embedUrl) || seen.has(embedUrl)) continue;
+    seen.add(embedUrl);
+    mirrors.push({
+      serverName,
+      embedUrl,
+      variant: "SUB",
+      referer: `${TIOANIME_ORIGIN}/`,
+      size: null,
+    });
+  }
+
+  mirrors.sort((a, b) => tioMirrorPriority(a) - tioMirrorPriority(b));
+  return mirrors;
+}
+
+// ============================================================================
 // Video Extractors & HLS/MP4 Proxy
 // ============================================================================
 
@@ -1009,12 +1330,135 @@ async function resolveAnimeMirror(
     };
   }
 
+  // 4. Voe (direct H.264 HLS / MP4 extraction)
+  if (serverHint.toLowerCase().includes("voe") || lower.includes("voe.sx/")) {
+    let currentUrl = embedUrl;
+    let currentReferer = referer || `${ANIMEAV1_ORIGIN}/`;
+    let html = "";
+
+    for (let hop = 0; hop < 3; hop += 1) {
+      const resp = await fetchTimeout(currentUrl, {
+        headers: { Referer: currentReferer, "User-Agent": BROWSER_UA },
+      });
+      if (!resp.ok) throw new Error(`Voe respondió ${resp.status}`);
+      currentUrl = resp.url || currentUrl;
+      html = await resp.text();
+
+      const jsRedirect = html.match(/window\.location\.href\s*=\s*['"](https?:\/\/[^'"]+)['"]/i)?.[1];
+      const metaRedirect = html.match(/<meta[^>]+http-equiv=["']refresh["'][^>]+content=["'][^"']*url=(https?:\/\/[^"'\s>]+)["']/i)?.[1];
+      const nextUrl = jsRedirect ?? metaRedirect;
+      if (nextUrl && isPublicHttpUrl(nextUrl) && nextUrl !== currentUrl) {
+        currentReferer = `${new URL(currentUrl).origin}/`;
+        currentUrl = nextUrl;
+        continue;
+      }
+      break;
+    }
+
+    const decodeVoePayload = (encoded: string): Record<string, unknown> | null => {
+      try {
+        const rot13 = encoded.replace(/[A-Za-z]/g, (c) => {
+          const base = c <= "Z" ? 65 : 97;
+          return String.fromCharCode(((c.charCodeAt(0) - base + 13) % 26) + base);
+        });
+        let cleaned = rot13;
+        for (const token of ["@$", "^^", "~@", "%?", "*~", "!!", "#&"]) {
+          cleaned = cleaned.split(token).join("");
+        }
+        const pad1 = cleaned.replace(/-/g, "+").replace(/_/g, "/").replace(/\s+/g, "");
+        const step1 = atob(pad1.padEnd(Math.ceil(pad1.length / 4) * 4, "="));
+        let shifted = "";
+        for (let i = 0; i < step1.length; i += 1) {
+          shifted += String.fromCharCode(step1.charCodeAt(i) - 3);
+        }
+        const reversed = shifted.split("").reverse().join("");
+        const jsonStr = decodeBase64Utf8(reversed);
+        if (!jsonStr) return null;
+        const parsed = JSON.parse(jsonStr);
+        return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+      } catch {
+        return null;
+      }
+    };
+
+    let streamTarget: string | null = null;
+    for (const m of html.matchAll(/<script[^>]+type=["']application\/json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+      try {
+        const arr = JSON.parse(m[1].trim()) as unknown;
+        const first = Array.isArray(arr) && typeof arr[0] === "string" ? arr[0] : null;
+        if (!first) continue;
+        const payload = decodeVoePayload(first);
+        const candidate =
+          (typeof payload?.source === "string" && payload.source.trim()) ||
+          (typeof payload?.direct_access_url === "string" && payload.direct_access_url.trim()) ||
+          null;
+        if (candidate && isPublicHttpUrl(candidate)) {
+          streamTarget = candidate;
+          break;
+        }
+      } catch {
+        // Ignore non-payload JSON scripts
+      }
+    }
+
+    if (!streamTarget) {
+      const legacyHls = html.match(/['"]hls['"]\s*:\s*['"]([^'"]+)['"]/i)?.[1]?.trim();
+      if (legacyHls) {
+        if (/^https?:\/\//i.test(legacyHls) && isPublicHttpUrl(legacyHls)) {
+          streamTarget = legacyHls;
+        } else {
+          const decoded = decodeBase64Utf8(legacyHls)?.trim();
+          if (decoded && isPublicHttpUrl(decoded)) streamTarget = decoded;
+        }
+      }
+    }
+
+    if (!streamTarget || !isPublicHttpUrl(streamTarget)) {
+      throw new Error("No se encontró el stream H.264 dentro de Voe");
+    }
+    const voeRef = `${new URL(currentUrl).origin}/`;
+    const isHls = streamTarget.toLowerCase().includes(".m3u8");
+    return {
+      kind: (isHls ? "Hls" : "Mp4") as "Hls" | "Mp4",
+      streamUrl: proxyVideoUrl(requestUrl, streamTarget, voeRef),
+      directUrl: streamTarget,
+      referer: voeRef,
+      serverName: "Voe",
+      quality: "HD",
+    };
+  }
+
+  // 5. YourUpload (direct H.264 MP4 extraction)
+  if (lower.includes("yourupload.com/embed/") || serverHint.toLowerCase() === "yourupload") {
+    const resp = await fetchTimeout(embedUrl, {
+      headers: { Referer: referer || `${TIOANIME_ORIGIN}/`, "User-Agent": BROWSER_UA },
+    });
+    if (!resp.ok) throw new Error(`YourUpload respondió ${resp.status}`);
+    const html = await resp.text();
+    const mp4Url =
+      html.match(/file\s*:\s*['"](https?:\/\/[^'"]+\.mp4(?:\?[^'"]*)?)['"]/i)?.[1] ??
+      html.match(/property=["']og:video["'][^>]+content=["'](https?:\/\/[^'"]+)["']/i)?.[1];
+    if (!mp4Url || mp4Url.toLowerCase().includes("novideo.mp4") || !isPublicHttpUrl(mp4Url)) {
+      throw new Error("No se encontró el MP4 en YourUpload");
+    }
+    const yuRef = "https://www.yourupload.com/";
+    return {
+      kind: "Mp4" as const,
+      streamUrl: proxyVideoUrl(requestUrl, mp4Url, yuRef),
+      directUrl: mp4Url,
+      referer: yuRef,
+      serverName: "YourUpload",
+      quality: null,
+    };
+  }
+
   throw new Error(`Servidor no soportado en web (${serverHint || "embed"})`);
 }
 
 function rewriteHlsPlaylist(text: string, baseUrl: string, requestUrl: URL, referer: string): string {
   return text
     .split(/\r?\n/)
+    .filter((rawLine) => !rawLine.trim().toUpperCase().startsWith("#EXT-X-CONTENT-STEERING"))
     .map((rawLine) => {
       const line = rawLine.trim();
       if (!line) return rawLine;
@@ -1048,32 +1492,64 @@ async function proxyAnimeMedia(request: Request, requestUrl: URL): Promise<Respo
     return animeJson({ error: "Referer inválido" }, 400);
   }
 
-  const reqHeaders = new Headers({
-    "User-Agent": BROWSER_UA,
-    "Accept-Encoding": "identity",
-  });
-  if (referer) reqHeaders.set("Referer", referer);
-  const range = request.headers.get("Range");
-  if (range) reqHeaders.set("Range", range);
-  const ifRange = request.headers.get("If-Range");
-  if (ifRange) reqHeaders.set("If-Range", ifRange);
+  const targetLower = targetUrl.toLowerCase();
+  const targetLooksLikeM3u8 = targetLower.includes(".m3u8") || targetLower.includes("/m3u8/");
 
-  const upstream = await fetchTimeout(
+  const buildUpstreamHeaders = (allowRange: boolean): Headers => {
+    const h = new Headers({
+      "User-Agent": BROWSER_UA,
+      "Accept-Encoding": "identity",
+    });
+    if (referer) h.set("Referer", referer);
+    if (allowRange) {
+      const range = request.headers.get("Range");
+      if (range) h.set("Range", range);
+      const ifRange = request.headers.get("If-Range");
+      if (ifRange) h.set("If-Range", ifRange);
+    }
+    return h;
+  };
+
+  let upstream = await fetchTimeout(
     targetUrl,
-    { method: request.method === "HEAD" ? "HEAD" : "GET", headers: reqHeaders },
+    {
+      method: request.method === "HEAD" ? "HEAD" : "GET",
+      headers: buildUpstreamHeaders(!targetLooksLikeM3u8),
+    },
     20000,
   );
+
+  // If Safari AVPlayer sent Range: bytes=0-1 to a playlist URL without .m3u8 in path, re-fetch full playlist
+  const initialCt = (upstream.headers.get("content-type") ?? "").toLowerCase();
+  if (!targetLooksLikeM3u8 && upstream.status === 206 && initialCt.includes("mpegurl")) {
+    upstream = await fetchTimeout(
+      targetUrl,
+      {
+        method: request.method === "HEAD" ? "HEAD" : "GET",
+        headers: buildUpstreamHeaders(false),
+      },
+      20000,
+    );
+  }
 
   if (!upstream.ok && upstream.status !== 206 && upstream.status !== 416) {
     return new Response(null, { status: upstream.status, headers: ANIME_CORS_HEADERS });
   }
 
   const ct = (upstream.headers.get("content-type") ?? "").toLowerCase();
-  const targetLower = targetUrl.toLowerCase();
-  const isMaybeM3u8 =
-    ct.includes("mpegurl") || targetLower.includes(".m3u8") || targetLower.includes("/m3u8/");
+  const isMaybeM3u8 = ct.includes("mpegurl") || targetLooksLikeM3u8;
 
-  if (isMaybeM3u8 && request.method !== "HEAD") {
+  if (isMaybeM3u8) {
+    if (request.method === "HEAD") {
+      return new Response(null, {
+        status: 200,
+        headers: {
+          ...ANIME_CORS_HEADERS,
+          "Content-Type": "application/vnd.apple.mpegurl",
+          "Cache-Control": "no-store",
+        },
+      });
+    }
     const text = await upstream.text();
     if (text.trimStart().startsWith("#EXTM3U")) {
       const rewritten = rewriteHlsPlaylist(text, upstream.url || targetUrl, requestUrl, referer);
@@ -1098,11 +1574,13 @@ async function proxyAnimeMedia(request: Request, requestUrl: URL): Promise<Respo
   const outType =
     finalPath.endsWith(".mp4") || finalPath.endsWith(".html")
       ? "video/mp4"
-      : ct.startsWith("video/") || ct.startsWith("audio/") || ct.startsWith("text/vtt")
-        ? ct
-        : isMaybeM3u8
-          ? "application/vnd.apple.mpegurl"
-          : "application/octet-stream";
+      : finalPath.endsWith(".ts")
+        ? "video/mp2t"
+        : finalPath.endsWith(".m4s")
+          ? "video/iso.segment"
+          : ct.startsWith("video/") || ct.startsWith("audio/") || ct.startsWith("text/vtt")
+            ? ct
+            : "application/octet-stream";
   outHeaders.set("Content-Type", outType);
 
   return new Response(request.method === "HEAD" ? null : upstream.body, {
@@ -1127,7 +1605,12 @@ export async function handleAnimeWorkerRoute(
 
   if (v1Route === "/v1/anime/home") {
     return withEdgeCache(request, async () => {
-      const data = provider === "jkanime" ? await jkAnimeHome(url) : await animeAv1Home(url);
+      const data =
+        provider === "jkanime"
+          ? await jkAnimeHome(url)
+          : provider === "tioanime"
+            ? await tioAnimeHome(url)
+            : await animeAv1Home(url);
       return animeJson(data, 200, 120);
     });
   }
@@ -1139,7 +1622,9 @@ export async function handleAnimeWorkerRoute(
       const data =
         provider === "jkanime"
           ? await jkAnimeSearch(url, query, page)
-          : await animeAv1Search(url, query, page);
+          : provider === "tioanime"
+            ? await tioAnimeSearch(url, query, page)
+            : await animeAv1Search(url, query, page);
       return animeJson(data, 200, 120);
     });
   }
@@ -1149,7 +1634,11 @@ export async function handleAnimeWorkerRoute(
     if (!slug) return animeJson({ error: "Falta slug" }, 400);
     return withEdgeCache(request, async () => {
       const data =
-        provider === "jkanime" ? await jkAnimeDetails(url, slug) : await animeAv1Details(url, slug);
+        provider === "jkanime"
+          ? await jkAnimeDetails(url, slug)
+          : provider === "tioanime"
+            ? await tioAnimeDetails(url, slug)
+            : await animeAv1Details(url, slug);
       return animeJson(data, 200, 120);
     });
   }
@@ -1160,7 +1649,11 @@ export async function handleAnimeWorkerRoute(
     if (!slug || !ep) return animeJson({ error: "Falta slug o episodio" }, 400);
     return withEdgeCache(request, async () => {
       const mirrors =
-        provider === "jkanime" ? await jkAnimeMirrors(slug, ep) : await animeAv1Mirrors(slug, ep);
+        provider === "jkanime"
+          ? await jkAnimeMirrors(slug, ep)
+          : provider === "tioanime"
+            ? await tioAnimeMirrors(slug, ep)
+            : await animeAv1Mirrors(slug, ep);
       return animeJson({ mirrors }, 200, 60);
     });
   }

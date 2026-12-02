@@ -421,12 +421,19 @@ export async function toggleNativeFullscreen(): Promise<boolean> {
       // Fallback to DOM fullscreen if platform disallows native window fullscreen (e.g. mobile)
     }
   }
-  if (document.fullscreenElement) {
-    await document.exitFullscreen().catch(() => {});
+  const doc = document as Document & {
+    webkitFullscreenElement?: Element | null;
+    webkitExitFullscreen?: () => Promise<void>;
+  };
+  const root = document.documentElement as HTMLElement & {
+    webkitRequestFullscreen?: () => Promise<void>;
+  };
+  if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+    await (document.exitFullscreen?.() ?? doc.webkitExitFullscreen?.())?.catch(() => {});
     return false;
   }
-  await document.documentElement.requestFullscreen?.().catch(() => {});
-  return Boolean(document.fullscreenElement);
+  await (root.requestFullscreen?.() ?? root.webkitRequestFullscreen?.())?.catch(() => {});
+  return Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
 }
 
 export async function getDownloadQueueSnapshot(): Promise<DownloadQueueSnapshot> {

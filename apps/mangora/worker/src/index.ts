@@ -52,6 +52,8 @@ const EXACT_ALLOWED_IMAGE_HOSTS = new Set([
   "jkanime.net",
   "cdn.jkdesa.com",
   "cdn.jkokru.com",
+  "tioanime.com",
+  "www.tioanime.com",
 ]);
 const WEEBCENTRAL_IMAGE_SUFFIXES = [
   ".planeptune.us",
@@ -74,6 +76,7 @@ const ALLOWED_IMAGE_SUFFIXES = [
   ".animeav1.com",
   ".jkanime.net",
   ".jkdesa.com",
+  ".tioanime.com",
 ];
 
 function isAllowedImageHost(hostname: string): boolean {
@@ -2018,6 +2021,9 @@ function resolveImageUpstreamHeaders(
   if (lower === "animeav1.com" || lower.endsWith(".animeav1.com") || hint === "animeav1") {
     return { referer: "https://animeav1.com/", ua: BROWSER_CHROME_UA };
   }
+  if (lower === "tioanime.com" || lower.endsWith(".tioanime.com") || hint === "tioanime") {
+    return { referer: "https://tioanime.com/", ua: BROWSER_CHROME_UA };
+  }
   if (
     lower === "jkanime.net" ||
     lower.endsWith(".jkanime.net") ||
@@ -2424,7 +2430,7 @@ export async function mangoraWorkerFetch(request: Request): Promise<Response> {
   } catch (error) {
     const upstreamStatus =
       error instanceof Error &&
-      /^(MangaOni|MangaDex|WeebCentral|InManga|LeerCapítulo|MangaPill|Comizy|AnimeAV1|JKAnime|ZillaHLS|JKPlayer|MP4Upload) respondió \d{3}$/.test(
+      /^(MangaOni|MangaDex|WeebCentral|InManga|LeerCapítulo|MangaPill|Comizy|AnimeAV1|JKAnime|TioAnime|ZillaHLS|JKPlayer|MP4Upload|Voe|YourUpload) respondió \d{3}$/.test(
         error.message,
       );
     const message = upstreamStatus ? error.message : "El proveedor no pudo entregar los datos solicitados.";

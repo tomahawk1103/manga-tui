@@ -164,7 +164,7 @@ interface MemoryStore {
   nextSessionId: number;
 }
 
-export const WEB_BUILD_STAMP = "2026.12.01-r11";
+export const WEB_BUILD_STAMP = "2026.12.01-r12";
 
 const memoryStore: MemoryStore = {
   kv: new Map(),
@@ -850,7 +850,7 @@ function buildInitialAppStateFromData(params: {
     supportBannerDismissed: Boolean(stored.supportBannerDismissed),
     mediaMode: stored.mediaMode === "anime" ? "anime" : "manga",
     animeTheme: stored.animeTheme === "sakura" ? "sakura" : "edgerunners",
-    animeProvider: stored.animeProvider === "jkanime" ? "jkanime" : "animeav1",
+    animeProvider: stored.animeProvider === "tioanime" ? "tioanime" : "animeav1",
     animeVariant: stored.animeVariant === "dub" ? "dub" : "sub",
     readerPrefs: {
       ...base.readerPrefs,

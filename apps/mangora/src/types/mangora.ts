@@ -4,7 +4,7 @@ export type MediaMode = "manga" | "anime";
 
 export type AnimeTheme = "edgerunners" | "sakura";
 
-export type AnimeProviderId = "animeav1" | "jkanime";
+export type AnimeProviderId = "animeav1" | "jkanime" | "tioanime";
 
 export type AnimeVariantId = "sub" | "dub";
 

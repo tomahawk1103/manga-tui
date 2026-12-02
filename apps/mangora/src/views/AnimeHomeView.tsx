@@ -17,6 +17,7 @@ import type {
   AnimeHomeFeedDto,
   AnimeLibraryItemDto,
   AnimeOverviewDto,
+  AnimeProviderId,
   AnimeSelection,
   AnimeTheme,
   InitialAppState,
@@ -31,7 +32,7 @@ interface AnimeHomeViewProps {
   animeTheme: AnimeTheme;
   isTauri: boolean;
   onSelectTheme: (theme: AnimeTheme) => void;
-  onSelectProvider: (provider: "animeav1" | "jkanime") => void;
+  onSelectProvider: (provider: AnimeProviderId) => void;
   onRefreshOverview: () => Promise<void>;
   onOpenAnime: (anime: AnimeSelection) => void;
   onStartPlayback: (req: StartAnimePlaybackRequest) => void;
@@ -68,7 +69,22 @@ export function AnimeHomeView({
   onExplore,
 }: AnimeHomeViewProps) {
   const isEn = appState.uiLanguage === "en";
-  const activeProvider = appState.animeProvider === "jkanime" ? "jkanime" : "animeav1";
+  const activeProvider: AnimeProviderId = isTauri
+    ? appState.animeProvider === "jkanime"
+      ? "jkanime"
+      : "animeav1"
+    : appState.animeProvider === "tioanime"
+      ? "tioanime"
+      : "animeav1";
+  const providerOptions = isTauri
+    ? ([
+        { id: "animeav1", label: "AnimeAV1" },
+        { id: "jkanime", label: "JKAnime" },
+      ] as const)
+    : ([
+        { id: "animeav1", label: "AnimeAV1" },
+        { id: "tioanime", label: "TioAnime" },
+      ] as const);
   const [feed, setFeed] = useState<AnimeHomeFeedDto | null>(null);
   const [feedLoading, setFeedLoading] = useState(false);
   const [feedError, setFeedError] = useState<string | null>(null);
@@ -160,12 +176,7 @@ export function AnimeHomeView({
                 aria-label={isEn ? "Anime catalog" : "Fuente de Anime"}
                 className="inline-flex border-2 border-[var(--ink)] bg-[var(--paper)]"
               >
-                {(
-                  [
-                    { id: "animeav1", label: "AnimeAV1" },
-                    { id: "jkanime", label: "JKAnime" },
-                  ] as const
-                ).map((prov) => (
+                {providerOptions.map((prov) => (
                   <button
                     key={prov.id}
                     type="button"
@@ -343,7 +354,11 @@ export function AnimeHomeView({
                 )}
 
                 <span className="absolute top-2 left-2 border border-[var(--ink)] bg-[var(--bar-bg)] px-2 py-0.5 font-mono-editorial text-[10px] font-bold text-[var(--bar-fg)]">
-                  {activeProvider === "jkanime" ? "JKANIME" : "ANIMEAV1"}
+                  {activeProvider === "jkanime"
+                    ? "JKANIME"
+                    : activeProvider === "tioanime"
+                      ? "TIOANIME"
+                      : "ANIMEAV1"}
                 </span>
               </div>
 
@@ -666,9 +681,13 @@ export function AnimeHomeView({
 
             {!feedLoading && (feed?.recentEpisodes.length ?? 0) === 0 && (
               <div className="editorial-box-thin col-span-full p-6 text-center font-mono-editorial text-xs text-[var(--muted)]">
-                {isEn
-                  ? "No recent episodes loaded yet. Try reloading or switching between AnimeAV1 and JKAnime."
-                  : "No hay episodios recientes cargados todavía. Prueba recargar o alternar entre AnimeAV1 y JKAnime."}
+                {isTauri
+                  ? isEn
+                    ? "No recent episodes loaded yet. Try reloading or switching between AnimeAV1 and JKAnime."
+                    : "No hay episodios recientes cargados todavía. Prueba recargar o alternar entre AnimeAV1 y JKAnime."
+                  : isEn
+                    ? "No recent episodes loaded yet. Try reloading or switching between AnimeAV1 and TioAnime."
+                    : "No hay episodios recientes cargados todavía. Prueba recargar o alternar entre AnimeAV1 y TioAnime."}
               </div>
             )}
           </div>
