@@ -135,6 +135,7 @@ export function AnimePlayerView({
   const snapshotRef = useRef<AnimePlaybackSnapshotDto | null>(null);
   const readyRef = useRef(false);
   const markedWatchedRef = useRef<Set<string>>(new Set());
+  const nativeHlsFallbackTriedRef = useRef<Set<number>>(new Set());
 
   const [snapshot, setSnapshot] = useState<AnimePlaybackSnapshotDto | null>(null);
   const [loading, setLoading] = useState(true);
@@ -633,7 +634,52 @@ export function AnimePlayerView({
             onPause={() => void persistProgressNow()}
             onEnded={() => void persistProgressNow(true)}
             onError={() => {
-              if (videoRef.current?.error) void tryFallbackMirror();
+              const video = videoRef.current;
+              const snap = snapshotRef.current;
+              if (!video?.error) return;
+              if (!video.currentSrc && !video.getAttribute("src")) return;
+
+              // On Safari iPadOS 17+, if native HLS playback failed despite .m3u8 URL, try Hls.js ManagedMediaSource before switching mirror
+              if (
+                snap &&
+                snap.kind === "Hls" &&
+                prefersNativeHls(video) &&
+                !hlsRef.current &&
+                !nativeHlsFallbackTriedRef.current.has(snap.generation)
+              ) {
+                nativeHlsFallbackTriedRef.current.add(snap.generation);
+                const failedGen = snap.generation;
+                void loadHlsScript(snap.hlsScriptUrl).then((Hls) => {
+                  const targetVideo = videoRef.current;
+                  if (
+                    !Hls?.isSupported() ||
+                    !targetVideo ||
+                    snapshotRef.current?.generation !== failedGen
+                  ) {
+                    if (snapshotRef.current?.generation === failedGen) {
+                      void tryFallbackMirror();
+                    }
+                    return;
+                  }
+                  const instance = new Hls({ enableWorker: false });
+                  hlsRef.current = instance;
+                  instance.once(Hls.Events.MANIFEST_PARSED, () => {
+                    targetVideo.play().catch(() => {});
+                  });
+                  instance.on(Hls.Events.ERROR, (_ev, data) => {
+                    if (data?.fatal && snapshotRef.current?.generation === failedGen) {
+                      void tryFallbackMirror();
+                    }
+                  });
+                  targetVideo.removeAttribute("src");
+                  targetVideo.load();
+                  instance.loadSource(snap.streamUrl);
+                  instance.attachMedia(targetVideo);
+                });
+                return;
+              }
+
+              void tryFallbackMirror();
             }}
             className="aspect-video max-h-full w-full max-w-6xl border-2 border-[var(--ink)] bg-black object-contain shadow-[0_0_48px_rgba(0,0,0,0.9)]"
           />

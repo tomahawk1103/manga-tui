@@ -88,8 +88,22 @@ function proxyCover(requestUrl: URL, rawCover: string | null | undefined, provid
   return base.href;
 }
 
+function proxyVideoUrlSuffix(targetUrl: string): string {
+  const lower = targetUrl.toLowerCase();
+  const cleanPath = targetUrl.split(/[?#]/)[0].toLowerCase();
+  if (cleanPath.endsWith(".m3u8") || lower.includes(".m3u8") || lower.includes("/m3u8/")) {
+    return "/playlist.m3u8";
+  }
+  if (cleanPath.endsWith(".ts")) return "/segment.ts";
+  if (cleanPath.endsWith(".m4s")) return "/segment.m4s";
+  if (cleanPath.endsWith(".mp4")) return "/video.mp4";
+  if (cleanPath.endsWith(".vtt")) return "/subs.vtt";
+  if (cleanPath.endsWith(".key")) return "/key.bin";
+  return "/media.bin";
+}
+
 function proxyVideoUrl(requestUrl: URL, targetUrl: string, referer: string): string {
-  const base = new URL(v1BaseUrl(requestUrl, "/v1/anime/proxy"));
+  const base = new URL(v1BaseUrl(requestUrl, `/v1/anime/proxy${proxyVideoUrlSuffix(targetUrl)}`));
   base.searchParams.set("u", targetUrl);
   if (referer) base.searchParams.set("r", referer);
   return base.href;
@@ -1381,47 +1395,52 @@ async function resolveAnimeMirror(
       }
     };
 
-    let streamTarget: string | null = null;
+    let hlsTarget: string | null = null;
+    let mp4Target: string | null = null;
     for (const m of html.matchAll(/<script[^>]+type=["']application\/json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
       try {
         const arr = JSON.parse(m[1].trim()) as unknown;
         const first = Array.isArray(arr) && typeof arr[0] === "string" ? arr[0] : null;
         if (!first) continue;
         const payload = decodeVoePayload(first);
-        const candidate =
-          (typeof payload?.source === "string" && payload.source.trim()) ||
-          (typeof payload?.direct_access_url === "string" && payload.direct_access_url.trim()) ||
-          null;
-        if (candidate && isPublicHttpUrl(candidate)) {
-          streamTarget = candidate;
-          break;
-        }
+        const hlsCand = typeof payload?.source === "string" ? payload.source.trim() : "";
+        const mp4Cand = typeof payload?.direct_access_url === "string" ? payload.direct_access_url.trim() : "";
+        if (hlsCand && isPublicHttpUrl(hlsCand)) hlsTarget = hlsCand;
+        if (mp4Cand && isPublicHttpUrl(mp4Cand)) mp4Target = mp4Cand;
+        if (hlsTarget || mp4Target) break;
       } catch {
         // Ignore non-payload JSON scripts
       }
     }
 
-    if (!streamTarget) {
+    if (!hlsTarget && !mp4Target) {
       const legacyHls = html.match(/['"]hls['"]\s*:\s*['"]([^'"]+)['"]/i)?.[1]?.trim();
       if (legacyHls) {
         if (/^https?:\/\//i.test(legacyHls) && isPublicHttpUrl(legacyHls)) {
-          streamTarget = legacyHls;
+          hlsTarget = legacyHls;
         } else {
           const decoded = decodeBase64Utf8(legacyHls)?.trim();
-          if (decoded && isPublicHttpUrl(decoded)) streamTarget = decoded;
+          if (decoded && isPublicHttpUrl(decoded)) {
+            if (decoded.toLowerCase().includes(".mp4") && !decoded.toLowerCase().includes(".m3u8")) {
+              mp4Target = decoded;
+            } else {
+              hlsTarget = decoded;
+            }
+          }
         }
       }
     }
 
-    if (!streamTarget || !isPublicHttpUrl(streamTarget)) {
+    const chosenTarget = hlsTarget ?? mp4Target;
+    if (!chosenTarget || !isPublicHttpUrl(chosenTarget)) {
       throw new Error("No se encontró el stream H.264 dentro de Voe");
     }
     const voeRef = `${new URL(currentUrl).origin}/`;
-    const isHls = streamTarget.toLowerCase().includes(".m3u8");
+    const isHls = chosenTarget.toLowerCase().includes(".m3u8");
     return {
       kind: (isHls ? "Hls" : "Mp4") as "Hls" | "Mp4",
-      streamUrl: proxyVideoUrl(requestUrl, streamTarget, voeRef),
-      directUrl: streamTarget,
+      streamUrl: proxyVideoUrl(requestUrl, chosenTarget, voeRef),
+      directUrl: chosenTarget,
       referer: voeRef,
       serverName: "Voe",
       quality: "HD",
@@ -1553,11 +1572,13 @@ async function proxyAnimeMedia(request: Request, requestUrl: URL): Promise<Respo
     const text = await upstream.text();
     if (text.trimStart().startsWith("#EXTM3U")) {
       const rewritten = rewriteHlsPlaylist(text, upstream.url || targetUrl, requestUrl, referer);
+      const byteLength = new TextEncoder().encode(rewritten).byteLength;
       return new Response(rewritten, {
         status: 200,
         headers: {
           ...ANIME_CORS_HEADERS,
           "Content-Type": "application/vnd.apple.mpegurl",
+          "Content-Length": String(byteLength),
           "Cache-Control": "no-store",
         },
       });
@@ -1667,7 +1688,7 @@ export async function handleAnimeWorkerRoute(
     return animeJson(resolved, 200, 0);
   }
 
-  if (v1Route === "/v1/anime/proxy") {
+  if (v1Route === "/v1/anime/proxy" || v1Route.startsWith("/v1/anime/proxy/")) {
     return proxyAnimeMedia(request, url);
   }
 

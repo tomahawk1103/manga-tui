@@ -164,7 +164,7 @@ interface MemoryStore {
   nextSessionId: number;
 }
 
-export const WEB_BUILD_STAMP = "2026.12.01-r12";
+export const WEB_BUILD_STAMP = "2026.12.02-r13";
 
 const memoryStore: MemoryStore = {
   kv: new Map(),

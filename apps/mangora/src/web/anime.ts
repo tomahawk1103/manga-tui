@@ -424,6 +424,15 @@ function browserSupportsAv1Mp4(): boolean {
   return cachedAv1Mp4Support;
 }
 
+function isAppleSafariBrowser(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent;
+  return (
+    /Safari/i.test(ua) &&
+    !/Chrome|Chromium|CriOS|FxiOS|EdgiOS|OPiOS|Android/i.test(ua)
+  );
+}
+
 function hlsLocalScriptUrl(): string {
   return new URL("./hls.min.js", baseHref()).href;
 }
@@ -506,9 +515,17 @@ function isMirrorCompatibleWithBrowser(m: WorkerMirror, sourceProvider: string):
   return true;
 }
 
-function directPriority(m: WorkerMirror, supportsAv1: boolean): number {
+function directPriority(m: WorkerMirror, supportsAv1: boolean, isSafari: boolean): number {
   const url = m.embedUrl.toLowerCase();
   const srv = m.serverName.trim().toLowerCase();
+  if (isSafari) {
+    if (srv === "yourupload" || url.includes("yourupload.com/embed/")) return 0;
+    if (srv.includes("voe") || url.includes("voe.sx/")) return 1;
+    if (url.includes("mp4upload.com/embed-") || srv === "mp4upload") return supportsAv1 ? 2 : 5;
+    if (url.includes("/jkplayer/")) return 3;
+    if (url.includes("zilla-networks.com/play/") || srv === "hls") return 4;
+    return 10;
+  }
   if (srv.includes("voe") || url.includes("voe.sx/")) return 0;
   if (supportsAv1) {
     if (url.includes("mp4upload.com/embed-") || srv === "mp4upload") return 1;
@@ -573,11 +590,12 @@ async function resolveFromProvider(
 
   const pref = preferredVariant.trim().toUpperCase() === "DUB" ? "DUB" : "SUB";
   const supportsAv1 = browserSupportsAv1Mp4();
+  const isSafari = isAppleSafariBrowser();
   const ordered = [...compatible].sort((a, b) => {
     const aPref = a.variant === pref ? 0 : 1;
     const bPref = b.variant === pref ? 0 : 1;
     if (aPref !== bPref) return aPref - bPref;
-    return directPriority(a, supportsAv1) - directPriority(b, supportsAv1);
+    return directPriority(a, supportsAv1, isSafari) - directPriority(b, supportsAv1, isSafari);
   });
 
   let zillaFailed = false;
@@ -634,6 +652,28 @@ async function resolveFromProvider(
   };
 }
 
+async function fetchTioAnimeYourUploadBackup(
+  slug: string,
+  episodeNumber: string,
+): Promise<WorkerMirror | null> {
+  try {
+    const mirrorsUrl = animeApiUrl("v1/anime/mirrors");
+    mirrorsUrl.searchParams.set("provider", "tioanime");
+    mirrorsUrl.searchParams.set("slug", slug);
+    mirrorsUrl.searchParams.set("ep", episodeNumber);
+    const data = await fetchJson<{ mirrors: WorkerMirror[] }>(mirrorsUrl, 4000);
+    const yu = (data.mirrors ?? []).find((m) => {
+      const url = m.embedUrl.toLowerCase();
+      const srv = m.serverName.trim().toLowerCase();
+      return srv === "yourupload" || url.includes("yourupload.com/embed/");
+    });
+    if (!yu) return null;
+    return { ...yu, serverName: "YourUpload (TioAnime)" };
+  } catch {
+    return null;
+  }
+}
+
 async function resolveEpisodeMirrors(
   ownerProvider: string,
   slug: string,
@@ -643,7 +683,22 @@ async function resolveEpisodeMirrors(
 ): Promise<ResolvedEpisodeSelection> {
   try {
     const primary = await resolveFromProvider(ownerProvider, slug, episodeNumber, preferredVariant);
-    if (primary) return primary;
+    if (primary) {
+      if (
+        isAppleSafariBrowser() &&
+        ownerProvider === "animeav1" &&
+        primary.sourceProvider === "animeav1" &&
+        !primary.rawMirrors.some((m) => m.serverName.toLowerCase().includes("yourupload"))
+      ) {
+        const backup = await fetchTioAnimeYourUploadBackup(slug, episodeNumber);
+        if (backup) {
+          const nextIdx = primary.rawMirrors.length;
+          primary.rawMirrors.push(backup);
+          primary.mirrors.push({ index: nextIdx, name: backup.serverName, variant: backup.variant });
+        }
+      }
+      return primary;
+    }
   } catch {
     // Allow cross-provider fallback below
   }
@@ -660,7 +715,11 @@ async function resolveEpisodeMirrors(
     const cleanTitle = title.trim();
     if (cleanTitle) {
       try {
-        const searchRes = await webSearchAnimeCatalog(altProvider, cleanTitle, 1);
+        let searchRes = await webSearchAnimeCatalog(altProvider, cleanTitle, 1);
+        const words = cleanTitle.split(/\s+/).filter(Boolean);
+        if (searchRes.items.length === 0 && words.length > 3) {
+          searchRes = await webSearchAnimeCatalog(altProvider, words.slice(0, 3).join(" "), 1);
+        }
         const normTarget = normalizeMatchTitle(cleanTitle);
         const bestMatch =
           searchRes.items.find((item) => normalizeMatchTitle(item.title) === normTarget) ??
