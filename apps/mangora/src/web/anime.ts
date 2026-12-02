@@ -652,23 +652,41 @@ async function resolveFromProvider(
   };
 }
 
-async function fetchTioAnimeYourUploadBackup(
+async function findTioAnimeYourUploadInSlug(
   slug: string,
   episodeNumber: string,
 ): Promise<WorkerMirror | null> {
+  const mirrorsUrl = animeApiUrl("v1/anime/mirrors");
+  mirrorsUrl.searchParams.set("provider", "tioanime");
+  mirrorsUrl.searchParams.set("slug", slug);
+  mirrorsUrl.searchParams.set("ep", episodeNumber);
+  const data = await fetchJson<{ mirrors: WorkerMirror[] }>(mirrorsUrl, 4000);
+  const yu = (data.mirrors ?? []).find((m) => {
+    const url = m.embedUrl.toLowerCase();
+    const srv = m.serverName.trim().toLowerCase();
+    return srv === "yourupload" || url.includes("yourupload.com/embed/");
+  });
+  return yu ? { ...yu, serverName: "YourUpload (TioAnime)" } : null;
+}
+
+async function fetchTioAnimeYourUploadBackup(
+  slug: string,
+  title: string,
+  episodeNumber: string,
+): Promise<WorkerMirror | null> {
   try {
-    const mirrorsUrl = animeApiUrl("v1/anime/mirrors");
-    mirrorsUrl.searchParams.set("provider", "tioanime");
-    mirrorsUrl.searchParams.set("slug", slug);
-    mirrorsUrl.searchParams.set("ep", episodeNumber);
-    const data = await fetchJson<{ mirrors: WorkerMirror[] }>(mirrorsUrl, 4000);
-    const yu = (data.mirrors ?? []).find((m) => {
-      const url = m.embedUrl.toLowerCase();
-      const srv = m.serverName.trim().toLowerCase();
-      return srv === "yourupload" || url.includes("yourupload.com/embed/");
-    });
-    if (!yu) return null;
-    return { ...yu, serverName: "YourUpload (TioAnime)" };
+    return await findTioAnimeYourUploadInSlug(slug, episodeNumber);
+  } catch {
+    // Slug may differ (e.g. "one-piece" vs "one-piece-tv")
+  }
+  const cleanTitle = title.trim();
+  if (!cleanTitle) return null;
+  try {
+    const searchRes = await webSearchAnimeCatalog("tioanime", cleanTitle, 1);
+    const normTarget = normalizeMatchTitle(cleanTitle);
+    const exactMatch = searchRes.items.find((item) => normalizeMatchTitle(item.title) === normTarget);
+    if (!exactMatch || !exactMatch.slug || exactMatch.slug === slug) return null;
+    return await findTioAnimeYourUploadInSlug(exactMatch.slug, episodeNumber);
   } catch {
     return null;
   }
@@ -690,7 +708,7 @@ async function resolveEpisodeMirrors(
         primary.sourceProvider === "animeav1" &&
         !primary.rawMirrors.some((m) => m.serverName.toLowerCase().includes("yourupload"))
       ) {
-        const backup = await fetchTioAnimeYourUploadBackup(slug, episodeNumber);
+        const backup = await fetchTioAnimeYourUploadBackup(slug, title, episodeNumber);
         if (backup) {
           const nextIdx = primary.rawMirrors.length;
           primary.rawMirrors.push(backup);

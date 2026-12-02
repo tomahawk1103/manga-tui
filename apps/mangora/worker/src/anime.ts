@@ -102,11 +102,56 @@ function proxyVideoUrlSuffix(targetUrl: string): string {
   return "/media.bin";
 }
 
-function proxyVideoUrl(requestUrl: URL, targetUrl: string, referer: string): string {
+function proxyVideoUrl(requestUrl: URL, targetUrl: string, referer: string, voeEmbed?: string): string {
   const base = new URL(v1BaseUrl(requestUrl, `/v1/anime/proxy${proxyVideoUrlSuffix(targetUrl)}`));
   base.searchParams.set("u", targetUrl);
   if (referer) base.searchParams.set("r", referer);
+  if (voeEmbed) base.searchParams.set("v", voeEmbed);
   return base.href;
+}
+
+interface CachedVoeToken {
+  origin: string;
+  dirPath: string;
+  search: string;
+  referer: string;
+  expiresAt: number;
+}
+
+const voeIsolateTokenCache = new Map<string, CachedVoeToken>();
+
+function parseVoeToken(streamTarget: string, referer: string): CachedVoeToken {
+  const parsed = new URL(streamTarget);
+  const slashIdx = parsed.pathname.lastIndexOf("/");
+  const dirPath = slashIdx >= 0 ? parsed.pathname.slice(0, slashIdx + 1) : "/";
+  return {
+    origin: parsed.origin,
+    dirPath,
+    search: parsed.search,
+    referer,
+    expiresAt: Date.now() + 20 * 60 * 1000,
+  };
+}
+
+function cacheVoeToken(voeEmbed: string, token: CachedVoeToken): void {
+  if (!voeEmbed) return;
+  if (voeIsolateTokenCache.size >= 128 && !voeIsolateTokenCache.has(voeEmbed)) {
+    const oldest = voeIsolateTokenCache.keys().next().value;
+    if (oldest) voeIsolateTokenCache.delete(oldest);
+  }
+  voeIsolateTokenCache.set(voeEmbed, token);
+}
+
+function applyVoeToken(targetUrl: string, token: CachedVoeToken): string {
+  try {
+    const parsed = new URL(targetUrl);
+    const slashIdx = parsed.pathname.lastIndexOf("/");
+    const fileName = slashIdx >= 0 ? parsed.pathname.slice(slashIdx + 1) : "";
+    if (!fileName) return targetUrl;
+    return `${token.origin}${token.dirPath}${fileName}${token.search}`;
+  } catch {
+    return targetUrl;
+  }
 }
 
 function plainText(html: string): string {
@@ -1344,103 +1389,113 @@ async function resolveAnimeMirror(
     };
   }
 
-  // 4. Voe (direct H.264 HLS / MP4 extraction)
-  if (serverHint.toLowerCase().includes("voe") || lower.includes("voe.sx/")) {
-    let currentUrl = embedUrl;
-    let currentReferer = referer || `${ANIMEAV1_ORIGIN}/`;
-    let html = "";
+async function extractVoeHls(
+  embedUrl: string,
+  referer: string,
+): Promise<{ streamTarget: string; voeRef: string; token: CachedVoeToken }> {
+  let currentUrl = embedUrl;
+  let currentReferer = referer || `${ANIMEAV1_ORIGIN}/`;
+  let html = "";
 
-    for (let hop = 0; hop < 3; hop += 1) {
-      const resp = await fetchTimeout(currentUrl, {
-        headers: { Referer: currentReferer, "User-Agent": BROWSER_UA },
+  for (let hop = 0; hop < 3; hop += 1) {
+    const resp = await fetchTimeout(currentUrl, {
+      headers: { Referer: currentReferer, "User-Agent": BROWSER_UA },
+    });
+    if (!resp.ok) throw new Error(`Voe respondió ${resp.status}`);
+    currentUrl = resp.url || currentUrl;
+    html = await resp.text();
+
+    const jsRedirect = html.match(/window\.location\.href\s*=\s*['"](https?:\/\/[^'"]+)['"]/i)?.[1];
+    const metaRedirect = html.match(/<meta[^>]+http-equiv=["']refresh["'][^>]+content=["'][^"']*url=(https?:\/\/[^"'\s>]+)["']/i)?.[1];
+    const nextUrl = jsRedirect ?? metaRedirect;
+    if (nextUrl && isPublicHttpUrl(nextUrl) && nextUrl !== currentUrl) {
+      currentReferer = `${new URL(currentUrl).origin}/`;
+      currentUrl = nextUrl;
+      continue;
+    }
+    break;
+  }
+
+  const decodeVoePayload = (encoded: string): Record<string, unknown> | null => {
+    try {
+      const rot13 = encoded.replace(/[A-Za-z]/g, (c) => {
+        const base = c <= "Z" ? 65 : 97;
+        return String.fromCharCode(((c.charCodeAt(0) - base + 13) % 26) + base);
       });
-      if (!resp.ok) throw new Error(`Voe respondió ${resp.status}`);
-      currentUrl = resp.url || currentUrl;
-      html = await resp.text();
-
-      const jsRedirect = html.match(/window\.location\.href\s*=\s*['"](https?:\/\/[^'"]+)['"]/i)?.[1];
-      const metaRedirect = html.match(/<meta[^>]+http-equiv=["']refresh["'][^>]+content=["'][^"']*url=(https?:\/\/[^"'\s>]+)["']/i)?.[1];
-      const nextUrl = jsRedirect ?? metaRedirect;
-      if (nextUrl && isPublicHttpUrl(nextUrl) && nextUrl !== currentUrl) {
-        currentReferer = `${new URL(currentUrl).origin}/`;
-        currentUrl = nextUrl;
-        continue;
+      let cleaned = rot13;
+      for (const token of ["@$", "^^", "~@", "%?", "*~", "!!", "#&"]) {
+        cleaned = cleaned.split(token).join("");
       }
-      break;
+      const pad1 = cleaned.replace(/-/g, "+").replace(/_/g, "/").replace(/\s+/g, "");
+      const step1 = atob(pad1.padEnd(Math.ceil(pad1.length / 4) * 4, "="));
+      let shifted = "";
+      for (let i = 0; i < step1.length; i += 1) {
+        shifted += String.fromCharCode(step1.charCodeAt(i) - 3);
+      }
+      const reversed = shifted.split("").reverse().join("");
+      const jsonStr = decodeBase64Utf8(reversed);
+      if (!jsonStr) return null;
+      const parsed = JSON.parse(jsonStr);
+      return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+    } catch {
+      return null;
     }
+  };
 
-    const decodeVoePayload = (encoded: string): Record<string, unknown> | null => {
-      try {
-        const rot13 = encoded.replace(/[A-Za-z]/g, (c) => {
-          const base = c <= "Z" ? 65 : 97;
-          return String.fromCharCode(((c.charCodeAt(0) - base + 13) % 26) + base);
-        });
-        let cleaned = rot13;
-        for (const token of ["@$", "^^", "~@", "%?", "*~", "!!", "#&"]) {
-          cleaned = cleaned.split(token).join("");
-        }
-        const pad1 = cleaned.replace(/-/g, "+").replace(/_/g, "/").replace(/\s+/g, "");
-        const step1 = atob(pad1.padEnd(Math.ceil(pad1.length / 4) * 4, "="));
-        let shifted = "";
-        for (let i = 0; i < step1.length; i += 1) {
-          shifted += String.fromCharCode(step1.charCodeAt(i) - 3);
-        }
-        const reversed = shifted.split("").reverse().join("");
-        const jsonStr = decodeBase64Utf8(reversed);
-        if (!jsonStr) return null;
-        const parsed = JSON.parse(jsonStr);
-        return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
-      } catch {
-        return null;
-      }
-    };
-
-    let hlsTarget: string | null = null;
-    let mp4Target: string | null = null;
-    for (const m of html.matchAll(/<script[^>]+type=["']application\/json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
-      try {
-        const arr = JSON.parse(m[1].trim()) as unknown;
-        const first = Array.isArray(arr) && typeof arr[0] === "string" ? arr[0] : null;
-        if (!first) continue;
-        const payload = decodeVoePayload(first);
-        const hlsCand = typeof payload?.source === "string" ? payload.source.trim() : "";
-        const mp4Cand = typeof payload?.direct_access_url === "string" ? payload.direct_access_url.trim() : "";
-        if (hlsCand && isPublicHttpUrl(hlsCand)) hlsTarget = hlsCand;
-        if (mp4Cand && isPublicHttpUrl(mp4Cand)) mp4Target = mp4Cand;
-        if (hlsTarget || mp4Target) break;
-      } catch {
-        // Ignore non-payload JSON scripts
-      }
+  let hlsTarget: string | null = null;
+  let mp4Target: string | null = null;
+  for (const m of html.matchAll(/<script[^>]+type=["']application\/json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+    try {
+      const arr = JSON.parse(m[1].trim()) as unknown;
+      const first = Array.isArray(arr) && typeof arr[0] === "string" ? arr[0] : null;
+      if (!first) continue;
+      const payload = decodeVoePayload(first);
+      const hlsCand = typeof payload?.source === "string" ? payload.source.trim() : "";
+      const mp4Cand = typeof payload?.direct_access_url === "string" ? payload.direct_access_url.trim() : "";
+      if (hlsCand && isPublicHttpUrl(hlsCand)) hlsTarget = hlsCand;
+      if (mp4Cand && isPublicHttpUrl(mp4Cand)) mp4Target = mp4Cand;
+      if (hlsTarget || mp4Target) break;
+    } catch {
+      // Ignore non-payload JSON scripts
     }
+  }
 
-    if (!hlsTarget && !mp4Target) {
-      const legacyHls = html.match(/['"]hls['"]\s*:\s*['"]([^'"]+)['"]/i)?.[1]?.trim();
-      if (legacyHls) {
-        if (/^https?:\/\//i.test(legacyHls) && isPublicHttpUrl(legacyHls)) {
-          hlsTarget = legacyHls;
-        } else {
-          const decoded = decodeBase64Utf8(legacyHls)?.trim();
-          if (decoded && isPublicHttpUrl(decoded)) {
-            if (decoded.toLowerCase().includes(".mp4") && !decoded.toLowerCase().includes(".m3u8")) {
-              mp4Target = decoded;
-            } else {
-              hlsTarget = decoded;
-            }
+  if (!hlsTarget && !mp4Target) {
+    const legacyHls = html.match(/['"]hls['"]\s*:\s*['"]([^'"]+)['"]/i)?.[1]?.trim();
+    if (legacyHls) {
+      if (/^https?:\/\//i.test(legacyHls) && isPublicHttpUrl(legacyHls)) {
+        hlsTarget = legacyHls;
+      } else {
+        const decoded = decodeBase64Utf8(legacyHls)?.trim();
+        if (decoded && isPublicHttpUrl(decoded)) {
+          if (decoded.toLowerCase().includes(".mp4") && !decoded.toLowerCase().includes(".m3u8")) {
+            mp4Target = decoded;
+          } else {
+            hlsTarget = decoded;
           }
         }
       }
     }
+  }
 
-    const chosenTarget = hlsTarget ?? mp4Target;
-    if (!chosenTarget || !isPublicHttpUrl(chosenTarget)) {
-      throw new Error("No se encontró el stream H.264 dentro de Voe");
-    }
-    const voeRef = `${new URL(currentUrl).origin}/`;
-    const isHls = chosenTarget.toLowerCase().includes(".m3u8");
+  const chosenTarget = hlsTarget ?? mp4Target;
+  if (!chosenTarget || !isPublicHttpUrl(chosenTarget)) {
+    throw new Error("No se encontró el stream H.264 dentro de Voe");
+  }
+  const voeRef = `${new URL(currentUrl).origin}/`;
+  const token = parseVoeToken(chosenTarget, voeRef);
+  cacheVoeToken(embedUrl, token);
+  return { streamTarget: chosenTarget, voeRef, token };
+}
+
+  // 4. Voe (direct H.264 HLS / MP4 extraction)
+  if (serverHint.toLowerCase().includes("voe") || lower.includes("voe.sx/")) {
+    const { streamTarget, voeRef } = await extractVoeHls(embedUrl, referer);
+    const isHls = streamTarget.toLowerCase().includes(".m3u8");
     return {
       kind: (isHls ? "Hls" : "Mp4") as "Hls" | "Mp4",
-      streamUrl: proxyVideoUrl(requestUrl, chosenTarget, voeRef),
-      directUrl: chosenTarget,
+      streamUrl: proxyVideoUrl(requestUrl, streamTarget, voeRef, embedUrl),
+      directUrl: streamTarget,
       referer: voeRef,
       serverName: "Voe",
       quality: "HD",
@@ -1474,7 +1529,13 @@ async function resolveAnimeMirror(
   throw new Error(`Servidor no soportado en web (${serverHint || "embed"})`);
 }
 
-function rewriteHlsPlaylist(text: string, baseUrl: string, requestUrl: URL, referer: string): string {
+function rewriteHlsPlaylist(
+  text: string,
+  baseUrl: string,
+  requestUrl: URL,
+  referer: string,
+  voeEmbed?: string,
+): string {
   return text
     .split(/\r?\n/)
     .filter((rawLine) => !rawLine.trim().toUpperCase().startsWith("#EXT-X-CONTENT-STEERING"))
@@ -1485,7 +1546,7 @@ function rewriteHlsPlaylist(text: string, baseUrl: string, requestUrl: URL, refe
         return rawLine.replace(/URI="([^"]+)"/gi, (_m, uri: string) => {
           try {
             const abs = new URL(uri, baseUrl).href;
-            return `URI="${proxyVideoUrl(requestUrl, abs, referer)}"`;
+            return `URI="${proxyVideoUrl(requestUrl, abs, referer, voeEmbed)}"`;
           } catch {
             return `URI="${uri}"`;
           }
@@ -1493,7 +1554,7 @@ function rewriteHlsPlaylist(text: string, baseUrl: string, requestUrl: URL, refe
       }
       try {
         const abs = new URL(line, baseUrl).href;
-        return proxyVideoUrl(requestUrl, abs, referer);
+        return proxyVideoUrl(requestUrl, abs, referer, voeEmbed);
       } catch {
         return rawLine;
       }
@@ -1504,22 +1565,34 @@ function rewriteHlsPlaylist(text: string, baseUrl: string, requestUrl: URL, refe
 async function proxyAnimeMedia(request: Request, requestUrl: URL): Promise<Response> {
   const targetUrl = requestUrl.searchParams.get("u")?.trim() ?? "";
   const referer = requestUrl.searchParams.get("r")?.trim() ?? "";
+  const rawVoeEmbed = requestUrl.searchParams.get("v")?.trim() ?? "";
   if (!isPublicHttpUrl(targetUrl)) {
     return animeJson({ error: "URL de medio inválida o bloqueada" }, 403);
   }
   if (referer && !isPublicHttpUrl(referer)) {
     return animeJson({ error: "Referer inválido" }, 400);
   }
+  const voeEmbed = rawVoeEmbed && isPublicHttpUrl(rawVoeEmbed) ? rawVoeEmbed : "";
 
-  const targetLower = targetUrl.toLowerCase();
+  let effectiveTarget = targetUrl;
+  let effectiveReferer = referer;
+  if (voeEmbed) {
+    const cached = voeIsolateTokenCache.get(voeEmbed);
+    if (cached && cached.expiresAt > Date.now()) {
+      effectiveTarget = applyVoeToken(targetUrl, cached);
+      effectiveReferer = cached.referer;
+    }
+  }
+
+  const targetLower = effectiveTarget.toLowerCase();
   const targetLooksLikeM3u8 = targetLower.includes(".m3u8") || targetLower.includes("/m3u8/");
 
-  const buildUpstreamHeaders = (allowRange: boolean): Headers => {
+  const buildUpstreamHeaders = (allowRange: boolean, nextRef: string): Headers => {
     const h = new Headers({
       "User-Agent": BROWSER_UA,
       "Accept-Encoding": "identity",
     });
-    if (referer) h.set("Referer", referer);
+    if (nextRef) h.set("Referer", nextRef);
     if (allowRange) {
       const range = request.headers.get("Range");
       if (range) h.set("Range", range);
@@ -1530,25 +1603,54 @@ async function proxyAnimeMedia(request: Request, requestUrl: URL): Promise<Respo
   };
 
   let upstream = await fetchTimeout(
-    targetUrl,
+    effectiveTarget,
     {
       method: request.method === "HEAD" ? "HEAD" : "GET",
-      headers: buildUpstreamHeaders(!targetLooksLikeM3u8),
+      headers: buildUpstreamHeaders(!targetLooksLikeM3u8, effectiveReferer),
     },
     20000,
   );
+
+  // Voe binds tokens to the isolate's egress IP; if 403 occurs on a different isolate, refresh from this isolate
+  if (upstream.status === 403 && voeEmbed) {
+    for (let retry = 0; retry < 2; retry += 1) {
+      try {
+        const refreshed = await extractVoeHls(voeEmbed, effectiveReferer);
+        effectiveTarget = applyVoeToken(targetUrl, refreshed.token);
+        effectiveReferer = refreshed.voeRef;
+        upstream = await fetchTimeout(
+          effectiveTarget,
+          {
+            method: request.method === "HEAD" ? "HEAD" : "GET",
+            headers: buildUpstreamHeaders(!targetLooksLikeM3u8, effectiveReferer),
+          },
+          20000,
+        );
+        if (upstream.ok || upstream.status === 206) break;
+      } catch {
+        // Retry once more on transient extract failure
+      }
+    }
+  }
 
   // If Safari AVPlayer sent Range: bytes=0-1 to a playlist URL without .m3u8 in path, re-fetch full playlist
   const initialCt = (upstream.headers.get("content-type") ?? "").toLowerCase();
   if (!targetLooksLikeM3u8 && upstream.status === 206 && initialCt.includes("mpegurl")) {
     upstream = await fetchTimeout(
-      targetUrl,
+      effectiveTarget,
       {
         method: request.method === "HEAD" ? "HEAD" : "GET",
-        headers: buildUpstreamHeaders(false),
+        headers: buildUpstreamHeaders(false, effectiveReferer),
       },
       20000,
     );
+  }
+
+  if (upstream.status === 403 && voeEmbed) {
+    return new Response(null, {
+      status: 503,
+      headers: { ...ANIME_CORS_HEADERS, "Retry-After": "0" },
+    });
   }
 
   if (!upstream.ok && upstream.status !== 206 && upstream.status !== 416) {
@@ -1571,7 +1673,13 @@ async function proxyAnimeMedia(request: Request, requestUrl: URL): Promise<Respo
     }
     const text = await upstream.text();
     if (text.trimStart().startsWith("#EXTM3U")) {
-      const rewritten = rewriteHlsPlaylist(text, upstream.url || targetUrl, requestUrl, referer);
+      const rewritten = rewriteHlsPlaylist(
+        text,
+        upstream.url || effectiveTarget,
+        requestUrl,
+        effectiveReferer,
+        voeEmbed || undefined,
+      );
       const byteLength = new TextEncoder().encode(rewritten).byteLength;
       return new Response(rewritten, {
         status: 200,
@@ -1591,7 +1699,7 @@ async function proxyAnimeMedia(request: Request, requestUrl: URL): Promise<Respo
     const val = upstream.headers.get(h);
     if (val) outHeaders.set(h, val);
   }
-  const finalPath = (upstream.url || targetUrl).split(/[?#]/)[0].toLowerCase();
+  const finalPath = (upstream.url || effectiveTarget).split(/[?#]/)[0].toLowerCase();
   const outType =
     finalPath.endsWith(".mp4") || finalPath.endsWith(".html")
       ? "video/mp4"
