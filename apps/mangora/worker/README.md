@@ -32,3 +32,14 @@ Y recompila la web pública hacia `docs/mangora-web/`:
 ```powershell
 npm --prefix apps/mangora run build:web
 ```
+
+## Despliegue en Deno Deploy (espejo fuera de Cloudflare)
+
+Para evitar bloqueos de IPs de Cloudflare en España (LaLigaGate), el mismo backend es compatible con **Deno Deploy** (`*.deno.dev`) sin cambios de código:
+
+- Repositorio: `tomahawk1103/manga-tui`
+- Rama: `MANGORA`
+- Entrypoint: `apps/mangora/worker/deno.ts`
+- Healthcheck: `GET /` o `GET /v1/health`
+
+Puedes configurar la URL primaria y los espejos de respaldo en build con `VITE_MANGORA_API_URL` y `VITE_MANGORA_FALLBACK_API_URLS` (separados por comas), o probar un endpoint al vuelo en el navegador con `?api=https://tu-proyecto.deno.dev/` (`?api=reset` para limpiar).

@@ -20,6 +20,7 @@ import {
   getWebDriveSeriesById,
   scanWebDriveDownloads,
 } from "./googleDrive";
+import { buildPublicApiUrl, fetchPublicApiJson } from "./publicApi";
 
 export interface ChapterUpdate {
   id: string;
@@ -81,14 +82,8 @@ interface WorkerCapabilities {
   providers: string[];
 }
 
-const DEFAULT_PUBLIC_API = "https://mangora-public-api.tomahawk1103.workers.dev/";
 const CHAPTERS_PER_PAGE = 50;
 const MAX_WEB_SESSIONS = 12;
-
-const apiBase =
-  import.meta.env.VITE_MANGORA_API_URL ||
-  import.meta.env.VITE_MANGAONI_API_URL ||
-  (import.meta.env.MODE === "mangaoni" ? "./api/mangaoni/" : DEFAULT_PUBLIC_API);
 
 const activeWebSessions = new Map<string, string[]>();
 const sessionOrder: string[] = [];
@@ -100,10 +95,6 @@ let capabilitiesCache: WorkerCapabilities | null = null;
 
 function baseHref(): string {
   return typeof document !== "undefined" ? document.baseURI : "https://localhost/";
-}
-
-function apiUrl(endpoint: string): URL {
-  return new URL(endpoint, new URL(apiBase.replace(/\/?$/, "/"), baseHref()));
 }
 
 function catalogJsonUrl(): URL {
@@ -140,7 +131,9 @@ export async function detectWorkerCapabilities(): Promise<WorkerCapabilities> {
   if (capabilitiesPromise) return capabilitiesPromise;
   capabilitiesPromise = (async () => {
     try {
-      const data = await fetchJson<{ providers?: string[] }>(apiUrl("v1/providers"), undefined, 3500);
+      const data = await fetchPublicApiJson<{ providers?: string[] }>("v1/providers", undefined, {
+        timeoutMs: 3500,
+      });
       if (Array.isArray(data.providers) && data.providers.length > 0) {
         capabilitiesCache = {
           v1Supported: true,
@@ -283,8 +276,7 @@ function resolveDirectMdCover(mangaId: string, fileName: string | undefined, siz
   if (!fileName) return "";
   const raw = `https://uploads.mangadex.org/covers/${mangaId}/${fileName}.${size}.jpg`;
   if (!useProxy) return raw;
-  const proxy = apiUrl("v1/image");
-  proxy.searchParams.set("url", raw);
+  const proxy = buildPublicApiUrl("v1/image", { url: raw });
   return proxy.href;
 }
 
@@ -516,9 +508,7 @@ async function aniListRecentUpdates(
 }
 
 export async function loadUpdates(signal: AbortSignal): Promise<ChapterUpdate[]> {
-  const response = await fetch(apiUrl("updates"), { signal });
-  if (!response.ok) throw new Error(String(response.status));
-  return (await response.json()) as ChapterUpdate[];
+  return fetchPublicApiJson<ChapterUpdate[]>("updates", undefined, { init: { signal } });
 }
 
 export async function loadUpdatesPage(
@@ -537,11 +527,15 @@ export async function loadUpdatesPage(
 
   if (caps.v1Supported) {
     try {
-      const url = apiUrl("v1/updates");
-      url.searchParams.set("provider", "mangaoni");
-      url.searchParams.set("page", String(page));
-      url.searchParams.set("lang", language);
-      const data = await fetchJson<{ items?: ChapterUpdate[]; hasMore?: boolean } | ChapterUpdate[]>(url, { signal }, 12000);
+      const data = await fetchPublicApiJson<{ items?: ChapterUpdate[]; hasMore?: boolean } | ChapterUpdate[]>(
+        "v1/updates",
+        {
+          provider: "mangaoni",
+          page,
+          lang: language,
+        },
+        { init: { signal }, timeoutMs: 12000 },
+      );
       if (!Array.isArray(data) && Array.isArray(data.items)) {
         return { items: data.items, hasMore: Boolean(data.hasMore) };
       }
@@ -629,15 +623,13 @@ export async function webSearchCatalog(
 
   if (caps.v1Supported && (caps.providers.includes(normProvider) || cleanedTags.length > 0)) {
     try {
-      const url = apiUrl("v1/search");
-      url.searchParams.set("provider", normProvider);
-      if (trimmed) url.searchParams.set("q", trimmed);
-      if (cleanedTags.length > 0) {
-        url.searchParams.set("tags", cleanedTags.join(","));
-        url.searchParams.set("lang", uiLanguage);
-      }
-      url.searchParams.set("page", String(page));
-      return await fetchJson<CatalogPage>(url);
+      return await fetchPublicApiJson<CatalogPage>("v1/search", {
+        provider: normProvider,
+        q: trimmed || null,
+        tags: cleanedTags.length > 0 ? cleanedTags.join(",") : null,
+        lang: cleanedTags.length > 0 ? uiLanguage : null,
+        page,
+      });
     } catch (err) {
       if (cleanedTags.length === 0 && normProvider !== "mangadex") {
         throw err;
@@ -650,9 +642,7 @@ export async function webSearchCatalog(
   }
 
   try {
-    const url = apiUrl("search");
-    url.searchParams.set("q", trimmed);
-    const items = await fetchJson<LegacySeries[]>(url);
+    const items = await fetchPublicApiJson<LegacySeries[]>("search", { q: trimmed });
     return {
       items: items.map((item) => ({
         id: item.id,
@@ -698,10 +688,10 @@ export async function webGetForYouRecommendations(
   const label = providerBadge(normProvider);
 
   if (caps.v1Supported && caps.providers.includes(normProvider)) {
-    const url = apiUrl("v1/popular");
-    url.searchParams.set("provider", normProvider);
-    url.searchParams.set("lang", uiLanguage);
-    const data = await fetchJson<{ items: CatalogPage["items"] }>(url);
+    const data = await fetchPublicApiJson<{ items: CatalogPage["items"] }>("v1/popular", {
+      provider: normProvider,
+      lang: uiLanguage,
+    });
     const items = [...data.items];
     const matchedGenres = favoriteGenres.filter((g) =>
       items.some((item) => item.genres.some((ig) => ig.toLowerCase().includes(g.toLowerCase()))),
@@ -850,9 +840,7 @@ async function resolveMangaOniSeriesForAniList(
 
   for (const q of candidates) {
     try {
-      const url = apiUrl("search");
-      url.searchParams.set("q", q);
-      const hits = await fetchJson<LegacySeries[]>(url, undefined, 9000);
+      const hits = await fetchPublicApiJson<LegacySeries[]>("search", { q }, { timeoutMs: 9000 });
       if (!Array.isArray(hits) || hits.length === 0) continue;
 
       const exact = hits.find((hit) => targetNames.includes(normalizeMatchTitle(hit.title)));
@@ -879,9 +867,7 @@ async function fetchLegacyMangaOniDetail(
   order: "asc" | "desc",
   page: number,
 ): Promise<SeriesDetailResponse> {
-  const url = apiUrl("series");
-  url.searchParams.set("id", mangaId);
-  const raw = await fetchJson<LegacySeries>(url);
+  const raw = await fetchPublicApiJson<LegacySeries>("series", { id: mangaId });
   const dbState = await getWebMangaChapterState(normProvider, raw.id);
   const sorted = [...raw.chapters].sort((a, b) => compareChapterNumber(a.number, b.number, order));
   const offset = (page - 1) * CHAPTERS_PER_PAGE;
@@ -1000,14 +986,13 @@ export async function webGetSeriesDetail(
   const caps = await detectWorkerCapabilities();
 
   if (caps.v1Supported && caps.providers.includes(normProvider)) {
-    const url = apiUrl("v1/series");
-    url.searchParams.set("provider", normProvider);
-    url.searchParams.set("id", mangaId);
-    url.searchParams.set("order", order);
-    url.searchParams.set("page", String(page));
-    if (options?.language) url.searchParams.set("lang", options.language);
-
-    const raw = await fetchJson<WorkerV1SeriesResponse>(url);
+    const raw = await fetchPublicApiJson<WorkerV1SeriesResponse>("v1/series", {
+      provider: normProvider,
+      id: mangaId,
+      order,
+      page,
+      lang: options?.language || null,
+    });
     const dbState = await getWebMangaChapterState(normProvider, raw.id);
     const chapters: SeriesChapterItem[] = raw.chapters.map((ch) => {
       const saved =
@@ -1409,11 +1394,11 @@ export async function webOpenReaderChapter(request: OpenReaderChapterRequest): P
   } else {
     const caps = await detectWorkerCapabilities();
     if (caps.v1Supported && caps.providers.includes(normProvider)) {
-      const url = apiUrl("v1/chapter");
-      url.searchParams.set("provider", normProvider);
-      url.searchParams.set("mangaId", mangaId);
-      url.searchParams.set("chapterId", normalizedChapterId);
-      const data = await fetchJson<{ pages: string[] }>(url);
+      const data = await fetchPublicApiJson<{ pages: string[] }>("v1/chapter", {
+        provider: normProvider,
+        mangaId,
+        chapterId: normalizedChapterId,
+      });
       pages = data.pages;
     } else if (normProvider === "mangadex") {
       const data = await fetchJson<{
@@ -1430,11 +1415,11 @@ export async function webOpenReaderChapter(request: OpenReaderChapterRequest): P
       pages = files.map((file) => `${baseUrl}/${mode}/${hash}/${file}`);
     } else {
       const split = splitChapterCompoundId(mangaId, normalizedChapterId);
-      const url = apiUrl("chapter");
-      url.searchParams.set("id", split.mangaId);
-      url.searchParams.set("chapter", split.chapterId);
       try {
-        const data = await fetchJson<{ pages: string[] }>(url);
+        const data = await fetchPublicApiJson<{ pages: string[] }>("chapter", {
+          id: split.mangaId,
+          chapter: split.chapterId,
+        });
         pages = data.pages;
       } catch (err) {
         if (split.chapterId === "831345") {

@@ -11,6 +11,7 @@ import {
   webOpenReaderChapter,
   webSearchCatalog,
 } from "../web/catalog";
+import { rewriteProxyUrlForActiveApi } from "../web/publicApi";
 import {
   webGetAnimeDetails,
   webGetAnimeHomeFeed,
@@ -213,7 +214,7 @@ export function resolveCoverImageUrl(
     const encoded = encodeBase64UrlUtf8(trimmed);
     return convertFileSrc(`cover/${safeProvider}/${encoded}`, "mangora");
   }
-  return trimmed;
+  return rewriteProxyUrlForActiveApi(trimmed) ?? trimmed;
 }
 
 function getWebProviders(): ProviderOption[] {

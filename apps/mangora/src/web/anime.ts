@@ -16,36 +16,12 @@ import type {
   ToggleAnimeFavoriteResult,
 } from "../types/mangora";
 
-const DEFAULT_PUBLIC_API = "https://mangora-public-api.tomahawk1103.workers.dev/";
-const STORAGE_KEY = "mangora.web.anime.v1";
+import { fetchPublicApiJson, rewriteProxyUrlForActiveApi } from "./publicApi";
 
-const apiBase =
-  import.meta.env.VITE_MANGORA_API_URL ||
-  import.meta.env.VITE_MANGAONI_API_URL ||
-  (import.meta.env.MODE === "mangaoni" ? "./api/mangaoni/" : DEFAULT_PUBLIC_API);
+const STORAGE_KEY = "mangora.web.anime.v1";
 
 function baseHref(): string {
   return typeof document !== "undefined" ? document.baseURI : "https://localhost/";
-}
-
-function animeApiUrl(endpoint: string): URL {
-  return new URL(endpoint, new URL(apiBase.replace(/\/?$/, "/"), baseHref()));
-}
-
-async function fetchJson<T>(url: URL, timeoutMs = 15000): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const resp = await fetch(url, { cache: "no-cache", signal: controller.signal });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-      const msg = (data as { error?: string })?.error || `HTTP ${resp.status}`;
-      throw new Error(msg);
-    }
-    return data as T;
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 interface StoredEpisodeState {
@@ -156,7 +132,7 @@ function toLibraryItem(entry: StoredAnimeEntry): AnimeLibraryItemDto {
     title: entry.title,
     provider: entry.provider,
     providerLabel: entry.providerLabel,
-    coverUrl: entry.coverUrl,
+    coverUrl: rewriteProxyUrlForActiveApi(entry.coverUrl),
     status: entry.status,
     isFavorite: entry.isFavorite,
     lastWatchedAt: entry.lastWatchedAt,
@@ -218,11 +194,9 @@ function formatAnimeProviderError(provider: string, err: unknown): Error {
 
 export async function webGetAnimeHomeFeed(provider?: string | null): Promise<AnimeHomeFeedDto> {
   const activeProv = normalizeAnimeProvider(provider);
-  const url = animeApiUrl("v1/anime/home");
-  url.searchParams.set("provider", activeProv);
   let feed: AnimeHomeFeedDto;
   try {
-    feed = await fetchJson<AnimeHomeFeedDto>(url);
+    feed = await fetchPublicApiJson<AnimeHomeFeedDto>("v1/anime/home", { provider: activeProv });
   } catch (err) {
     throw formatAnimeProviderError(activeProv, err);
   }
@@ -247,13 +221,13 @@ export async function webSearchAnimeCatalog(
   page = 1,
 ): Promise<AnimeSearchResultDto> {
   const activeProv = normalizeAnimeProvider(provider);
-  const url = animeApiUrl("v1/anime/search");
-  url.searchParams.set("provider", activeProv);
-  url.searchParams.set("q", query);
-  url.searchParams.set("page", String(Math.max(1, page)));
   let res: AnimeSearchResultDto;
   try {
-    res = await fetchJson<AnimeSearchResultDto>(url);
+    res = await fetchPublicApiJson<AnimeSearchResultDto>("v1/anime/search", {
+      provider: activeProv,
+      q: query,
+      page: Math.max(1, page),
+    });
   } catch (err) {
     throw formatAnimeProviderError(activeProv, err);
   }
@@ -270,12 +244,12 @@ export async function webSearchAnimeCatalog(
 
 export async function webGetAnimeDetails(provider: string, slug: string): Promise<AnimeDetailsDto> {
   const activeProv = normalizeAnimeProvider(provider);
-  const url = animeApiUrl("v1/anime/details");
-  url.searchParams.set("provider", activeProv);
-  url.searchParams.set("slug", slug);
   let details: AnimeDetailsDto;
   try {
-    details = await fetchJson<AnimeDetailsDto>(url);
+    details = await fetchPublicApiJson<AnimeDetailsDto>("v1/anime/details", {
+      provider: activeProv,
+      slug,
+    });
   } catch (err) {
     throw formatAnimeProviderError(activeProv, err);
   }
@@ -577,12 +551,11 @@ async function resolveFromProvider(
   episodeNumber: string,
   preferredVariant: string,
 ): Promise<ResolvedEpisodeSelection | null> {
-  const mirrorsUrl = animeApiUrl("v1/anime/mirrors");
-  mirrorsUrl.searchParams.set("provider", sourceProvider);
-  mirrorsUrl.searchParams.set("slug", slug);
-  mirrorsUrl.searchParams.set("ep", episodeNumber);
-
-  const data = await fetchJson<{ mirrors: WorkerMirror[] }>(mirrorsUrl);
+  const data = await fetchPublicApiJson<{ mirrors: WorkerMirror[] }>("v1/anime/mirrors", {
+    provider: sourceProvider,
+    slug,
+    ep: episodeNumber,
+  });
   const compatible = (data.mirrors ?? []).filter((m) =>
     isMirrorCompatibleWithBrowser(m, sourceProvider),
   );
@@ -605,11 +578,15 @@ async function resolveFromProvider(
     for (const m of candidates) {
       if (zillaFailed && isZillaMirror(m)) continue;
       try {
-        const resolveUrl = animeApiUrl("v1/anime/resolve");
-        resolveUrl.searchParams.set("embed", m.embedUrl);
-        resolveUrl.searchParams.set("referer", m.referer);
-        resolveUrl.searchParams.set("server", m.serverName);
-        const resolved = await fetchJson<WorkerResolveResponse>(resolveUrl, 16000);
+        const resolved = await fetchPublicApiJson<WorkerResolveResponse>(
+          "v1/anime/resolve",
+          {
+            embed: m.embedUrl,
+            referer: m.referer,
+            server: m.serverName,
+          },
+          { timeoutMs: 16000 },
+        );
         if (resolved.kind !== "Hls" && resolved.kind !== "Mp4") continue;
         return { mirror: m, resolved };
       } catch {
@@ -656,11 +633,15 @@ async function findTioAnimeYourUploadInSlug(
   slug: string,
   episodeNumber: string,
 ): Promise<WorkerMirror | null> {
-  const mirrorsUrl = animeApiUrl("v1/anime/mirrors");
-  mirrorsUrl.searchParams.set("provider", "tioanime");
-  mirrorsUrl.searchParams.set("slug", slug);
-  mirrorsUrl.searchParams.set("ep", episodeNumber);
-  const data = await fetchJson<{ mirrors: WorkerMirror[] }>(mirrorsUrl, 4000);
+  const data = await fetchPublicApiJson<{ mirrors: WorkerMirror[] }>(
+    "v1/anime/mirrors",
+    {
+      provider: "tioanime",
+      slug,
+      ep: episodeNumber,
+    },
+    { timeoutMs: 4000 },
+  );
   const yu = (data.mirrors ?? []).find((m) => {
     const url = m.embedUrl.toLowerCase();
     const srv = m.serverName.trim().toLowerCase();
@@ -888,11 +869,15 @@ export async function webSwitchAnimeMirror(
   const mirror = activeSession.rawMirrors[mirrorIndex];
   if (!mirror) throw new Error("Servidor no disponible.");
 
-  const resolveUrl = animeApiUrl("v1/anime/resolve");
-  resolveUrl.searchParams.set("embed", mirror.embedUrl);
-  resolveUrl.searchParams.set("referer", mirror.referer);
-  resolveUrl.searchParams.set("server", mirror.serverName);
-  const resolved = await fetchJson<WorkerResolveResponse>(resolveUrl, 16000);
+  const resolved = await fetchPublicApiJson<WorkerResolveResponse>(
+    "v1/anime/resolve",
+    {
+      embed: mirror.embedUrl,
+      referer: mirror.referer,
+      server: mirror.serverName,
+    },
+    { timeoutMs: 16000 },
+  );
   if (resolved.kind !== "Hls" && resolved.kind !== "Mp4") {
     throw new Error("Este servidor no ofrece reproducción directa sin anuncios.");
   }

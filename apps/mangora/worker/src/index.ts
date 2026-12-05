@@ -1,4 +1,4 @@
-import { handleAnimeWorkerRoute } from "./anime";
+import { handleAnimeWorkerRoute } from "./anime.ts";
 
 const MANGAONI_ORIGIN = "https://manga-oni.com";
 const MANGADEX_API = "https://api.mangadex.org";
@@ -2109,6 +2109,10 @@ export async function mangoraWorkerFetch(request: Request): Promise<Response> {
   const v1Route = v1Marker >= 0 ? path.slice(v1Marker) : null;
 
   try {
+    if (path === "/" || path === "" || v1Route === "/v1/health") {
+      return jsonResponse({ ok: true, service: "mangora-public-api", version: 1 }, 200, 60);
+    }
+
     if (v1Route) {
       if (v1Route.startsWith("/v1/anime/")) {
         const animeResponse = await handleAnimeWorkerRoute(request, url, v1Route, withEdgeCache);

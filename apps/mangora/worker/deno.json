@@ -1,0 +1,6 @@
+{
+  "name": "mangora-public-api-deno",
+  "tasks": {
+    "dev": "deno run --allow-net --watch deno.ts"
+  }
+}
