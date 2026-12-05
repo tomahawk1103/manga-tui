@@ -1,8 +1,9 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::Child;
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use anime_core::provider::animeav1::AnimeAv1Provider;
 use anime_core::provider::jkanime::JkAnimeProvider;
@@ -12,7 +13,7 @@ use anime_core::{
     PlaybackProgress, VideoMirror, build_default_http_client,
 };
 use manga_core::backend::database::Database;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use tokio::sync::Mutex;
@@ -42,6 +43,19 @@ impl ProviderClient {
         Ok(match kind {
             AnimeProviders::AnimeAv1 => Self::AnimeAv1(AnimeAv1Provider::new(client)),
             AnimeProviders::JkAnime => Self::JkAnime(JkAnimeProvider::new(client)),
+        })
+    }
+
+    #[cfg(test)]
+    fn with_base_url(kind: AnimeProviders, base_url: impl Into<String>) -> Result<Self, AnimeError> {
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .user_agent(anime_core::DEFAULT_USER_AGENT)
+            .build()
+            .map_err(AnimeError::from)?;
+        Ok(match kind {
+            AnimeProviders::AnimeAv1 => Self::AnimeAv1(AnimeAv1Provider::with_base_url(client, base_url)),
+            AnimeProviders::JkAnime => Self::JkAnime(JkAnimeProvider::with_base_url(client, base_url)),
         })
     }
 }
@@ -339,6 +353,10 @@ pub struct StartAnimePlaybackRequest {
     pub slug: String,
     pub episode_number: Option<String>,
     pub preferred_variant: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub cover_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -562,15 +580,280 @@ fn build_snapshot_dto(
     })
 }
 
-fn title_key(title: &str) -> String {
-    title.split_whitespace().map(str::to_lowercase).collect::<Vec<_>>().join(" ")
+const PROVIDER_COOLDOWN_DURATION: Duration = Duration::from_secs(120);
+
+fn provider_cooldown_map() -> &'static StdMutex<HashMap<AnimeProviders, Instant>> {
+    static PROVIDER_COOLDOWN: OnceLock<StdMutex<HashMap<AnimeProviders, Instant>>> = OnceLock::new();
+    PROVIDER_COOLDOWN.get_or_init(|| StdMutex::new(HashMap::new()))
+}
+
+fn alternate_provider(provider: AnimeProviders) -> AnimeProviders {
+    match provider {
+        AnimeProviders::AnimeAv1 => AnimeProviders::JkAnime,
+        AnimeProviders::JkAnime => AnimeProviders::AnimeAv1,
+    }
+}
+
+fn is_connectivity_or_upstream_error(err: &AnimeError) -> bool {
+    match err {
+        AnimeError::Http { status: None, .. } | AnimeError::RateLimited(_) => true,
+        AnimeError::Http {
+            status: Some(code), ..
+        } => *code == 403 || *code == 429 || *code >= 500,
+        _ => false,
+    }
+}
+
+fn is_provider_cooled_down(provider: AnimeProviders) -> bool {
+    let Ok(mut map) = provider_cooldown_map().lock() else {
+        return false;
+    };
+    let now = Instant::now();
+    map.retain(|_, expires_at| *expires_at > now);
+    map.get(&provider).is_some_and(|expires_at| *expires_at > now)
+}
+
+fn should_skip_primary(primary: AnimeProviders) -> bool {
+    is_provider_cooled_down(primary) && !is_provider_cooled_down(alternate_provider(primary))
+}
+
+fn mark_provider_unhealthy(provider: AnimeProviders) {
+    if let Ok(mut map) = provider_cooldown_map().lock() {
+        map.insert(provider, Instant::now() + PROVIDER_COOLDOWN_DURATION);
+    }
+}
+
+fn mark_provider_healthy(provider: AnimeProviders) {
+    if let Ok(mut map) = provider_cooldown_map().lock() {
+        map.remove(&provider);
+    }
+}
+
+#[cfg(test)]
+fn clear_provider_cooldowns() {
+    if let Ok(mut map) = provider_cooldown_map().lock() {
+        map.clear();
+    }
+}
+
+fn cooldown_skipped_error(provider: AnimeProviders) -> AnimeError {
+    AnimeError::Http {
+        status: None,
+        message: format!("{} is temporarily unreachable (cooldown active)", provider_label(provider)),
+    }
+}
+
+fn normalize_title_key(title: &str) -> String {
+    title
+        .chars()
+        .map(|ch| if ch.is_alphanumeric() { ch.to_ascii_lowercase() } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn slug_to_search_query(slug: &str) -> String {
+    slug.replace(['-', '_'], " ").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn titles_match(left: &str, right: &str) -> bool {
+    let left_key = normalize_title_key(left);
+    let right_key = normalize_title_key(right);
+    if left_key.is_empty() || right_key.is_empty() {
+        return false;
+    }
+    if left_key == right_key {
+        return true;
+    }
+    if left_key.len() >= 6 && right_key.len() >= 6 && (left_key.contains(&right_key) || right_key.contains(&left_key)) {
+        return true;
+    }
+    let left_words: HashSet<&str> = left_key.split_whitespace().filter(|w| w.len() >= 3).collect();
+    let right_words: HashSet<&str> = right_key.split_whitespace().filter(|w| w.len() >= 3).collect();
+    let min_words = left_words.len().min(right_words.len());
+    if min_words < 2 {
+        return false;
+    }
+    let shared = left_words.intersection(&right_words).count();
+    shared >= 2 && shared * 100 >= min_words * 60
 }
 
 fn unique_title<'a>(title: &str, candidates: &'a [AnimeSummary]) -> Option<&'a AnimeSummary> {
-    let key = title_key(title);
-    let mut matches = candidates.iter().filter(|candidate| title_key(&candidate.title) == key);
+    let key = normalize_title_key(title);
+    let mut matches = candidates.iter().filter(|candidate| normalize_title_key(&candidate.title) == key);
     let first = matches.next()?;
     matches.all(|candidate| candidate.slug == first.slug).then_some(first)
+}
+
+async fn fetch_all_details_and_episodes(
+    client: &ProviderClient,
+    slug: &str,
+) -> Result<(AnimeDetails, Vec<AnimeEpisode>), AnimeError> {
+    let details = client.get_details(slug).await?;
+    let first_page = client.get_episodes(&details, 1).await?;
+    let mut episodes = first_page.episodes;
+    for page in 2..=first_page.total_pages {
+        let next_page = client.get_episodes(&details, page).await?;
+        episodes.extend(next_page.episodes);
+    }
+    if episodes.is_empty() && !details.episodes.is_empty() {
+        episodes = details.episodes.clone();
+    }
+    sort_episodes(&mut episodes);
+    Ok((details, episodes))
+}
+
+fn lookup_local_anime_meta(
+    db_path: &PathBuf,
+    provider: AnimeProviders,
+    slug: &str,
+) -> Option<(String, Option<String>, Option<String>)> {
+    let conn = open_anime_db(db_path).ok()?;
+    conn.query_row(
+        "SELECT title, cover_url, status FROM animes WHERE provider = ?1 AND slug = ?2",
+        params![provider.as_id(), slug],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )
+    .optional()
+    .ok()
+    .flatten()
+}
+
+async fn resolve_on_alternate_provider(
+    alt_client: &ProviderClient,
+    original_slug: &str,
+    known_title: Option<&str>,
+    primary_details: Option<&AnimeDetails>,
+) -> Result<(AnimeDetails, Vec<AnimeEpisode>), AnimeError> {
+    let clean_known = known_title.map(str::trim).filter(|s| !s.is_empty());
+
+    if let Ok((alt_details, alt_episodes)) = fetch_all_details_and_episodes(alt_client, original_slug).await
+        && !alt_episodes.is_empty()
+    {
+        let valid = if let Some(pd) = primary_details {
+            !matches!((pd.mal_id, alt_details.mal_id), (Some(a), Some(b)) if a != b) && titles_match(&pd.title, &alt_details.title)
+        } else if let Some(t) = clean_known {
+            titles_match(t, &alt_details.title)
+        } else {
+            true
+        };
+        if valid {
+            return Ok((alt_details, alt_episodes));
+        }
+    }
+
+    let search_query = primary_details
+        .map(|d| d.title.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| clean_known.map(ToString::to_string))
+        .unwrap_or_else(|| slug_to_search_query(original_slug));
+
+    if search_query.is_empty() {
+        return Err(AnimeError::NotFound(format!("Cannot search alternate provider for '{original_slug}'")));
+    }
+
+    let mut candidates = alt_client.search(&search_query, 1).await?;
+    if candidates.items.is_empty() {
+        let words: Vec<&str> = search_query.split_whitespace().collect();
+        if words.len() > 3 {
+            let shorter = words[..3].join(" ");
+            candidates = alt_client.search(&shorter, 1).await?;
+        }
+    }
+
+    let norm_query = normalize_title_key(&search_query);
+    let candidate = unique_title(&search_query, &candidates.items)
+        .or_else(|| candidates.items.iter().find(|c| c.slug == original_slug))
+        .or_else(|| candidates.items.iter().find(|c| normalize_title_key(&c.title) == norm_query))
+        .or_else(|| candidates.items.iter().find(|c| titles_match(&search_query, &c.title)))
+        .ok_or_else(|| AnimeError::NotFound(format!("No matching anime found on alternate provider for '{search_query}'")))?;
+
+    let (alt_details, alt_episodes) = fetch_all_details_and_episodes(alt_client, &candidate.slug).await?;
+    if let Some(pd) = primary_details
+        && (matches!((pd.mal_id, alt_details.mal_id), (Some(a), Some(b)) if a != b)
+            || (pd.anime_type != AnimeType::Unknown
+                && alt_details.anime_type != AnimeType::Unknown
+                && pd.anime_type != alt_details.anime_type))
+    {
+        return Err(AnimeError::NotFound(format!(
+            "Alternate provider candidate '{}' does not match '{}'",
+            alt_details.title, pd.title
+        )));
+    }
+
+    Ok((alt_details, alt_episodes))
+}
+
+fn build_owner_fallback_details(
+    owner_provider: AnimeProviders,
+    owner_slug: &str,
+    known_title: Option<&str>,
+    known_cover: Option<&str>,
+    known_status: Option<&str>,
+    alt_details: &AnimeDetails,
+) -> AnimeDetails {
+    let title = known_title
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .unwrap_or_else(|| alt_details.title.clone());
+    let cover_url = known_cover
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .or_else(|| alt_details.cover_url.clone());
+    let status = known_status
+        .map(|s| parse_anime_status(Some(s)))
+        .filter(|s| *s != AnimeStatus::Unknown)
+        .unwrap_or(alt_details.status);
+
+    AnimeDetails {
+        id: owner_slug.to_string(),
+        slug: owner_slug.to_string(),
+        title,
+        synopsis: alt_details.synopsis.clone(),
+        cover_url,
+        genres: alt_details.genres.clone(),
+        status,
+        anime_type: alt_details.anime_type,
+        score: alt_details.score,
+        mal_id: alt_details.mal_id,
+        episodes_count: alt_details.episodes_count,
+        provider: owner_provider,
+        episodes: Vec::new(),
+        csrf_token: None,
+    }
+}
+
+fn format_provider_failure(
+    primary: AnimeProviders,
+    primary_err: &AnimeError,
+    alt_err: Option<(AnimeProviders, &AnimeError)>,
+) -> String {
+    let primary_name = provider_label(primary);
+    let hint = if is_connectivity_or_upstream_error(primary_err) {
+        " (posible bloqueo de red o Cloudflare; prueba con VPN/WARP o cambia de fuente)"
+    } else {
+        ""
+    };
+    match alt_err {
+        Some((alt, err)) => format!(
+            "{primary_name} no responde ({primary_err}){hint}. El respaldo {} tampoco pudo resolverlo ({err}).",
+            provider_label(alt)
+        ),
+        None => format!("{primary_name} falló: {primary_err}{hint}"),
+    }
+}
+
+async fn load_favorite_slugs(db_path: PathBuf, prov: AnimeProviders) -> Result<HashSet<String>, String> {
+    tokio::task::spawn_blocking(move || {
+        let conn = open_anime_db(&db_path)?;
+        let entries = Database::new(&conn).anime_history(prov, true).map_err(|e| e.to_string())?;
+        Ok::<HashSet<String>, String>(entries.into_iter().map(|e| e.slug).collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -598,40 +881,87 @@ pub async fn anime_get_home_feed(state: State<'_, AppState>, provider: Option<St
         Some(raw) => parse_anime_provider(raw)?,
         None => parse_anime_provider(&state.snapshot()?.anime_provider).unwrap_or(AnimeProviders::AnimeAv1),
     };
-    let client = ProviderClient::new(prov).map_err(|e| e.to_string())?;
-    let feed = client.get_home_feed().await.map_err(|e| e.to_string())?;
     let db_path = state.db_path()?;
-    let fav_slugs: HashSet<String> = tokio::task::spawn_blocking(move || {
-        let conn = open_anime_db(&db_path)?;
-        let entries = Database::new(&conn).anime_history(prov, true).map_err(|e| e.to_string())?;
-        Ok::<HashSet<String>, String>(entries.into_iter().map(|e| e.slug).collect())
-    })
-    .await
-    .map_err(|e| e.to_string())??;
 
-    Ok(AnimeHomeFeedDto {
-        provider: prov.as_id().to_string(),
-        provider_label: provider_label(prov).to_string(),
-        recent_episodes: feed
-            .recent_episodes
-            .into_iter()
-            .map(|ep| {
-                let is_favorite = fav_slugs.contains(&ep.slug);
-                AnimeRecentEpisodeDto {
-                    anime_id: ep.anime_id,
-                    slug: ep.slug,
-                    anime_title: ep.anime_title,
-                    episode_number: ep.episode_number,
-                    aired_label: ep.aired_label,
-                    cover_url: ep.cover_url,
-                    provider: ep.provider.as_id().to_string(),
-                    provider_label: provider_label(ep.provider).to_string(),
-                    is_favorite,
+    let mut primary_err: Option<AnimeError> = None;
+    if !should_skip_primary(prov) {
+        let client = ProviderClient::new(prov).map_err(|e| e.to_string())?;
+        match client.get_home_feed().await {
+            Ok(feed) => {
+                mark_provider_healthy(prov);
+                let fav_slugs = load_favorite_slugs(db_path, prov).await?;
+                return Ok(AnimeHomeFeedDto {
+                    provider: prov.as_id().to_string(),
+                    provider_label: provider_label(prov).to_string(),
+                    recent_episodes: feed
+                        .recent_episodes
+                        .into_iter()
+                        .map(|ep| {
+                            let is_favorite = fav_slugs.contains(&ep.slug);
+                            AnimeRecentEpisodeDto {
+                                anime_id: ep.anime_id,
+                                slug: ep.slug,
+                                anime_title: ep.anime_title,
+                                episode_number: ep.episode_number,
+                                aired_label: ep.aired_label,
+                                cover_url: ep.cover_url,
+                                provider: ep.provider.as_id().to_string(),
+                                provider_label: provider_label(ep.provider).to_string(),
+                                is_favorite,
+                            }
+                        })
+                        .collect(),
+                    recommendations: feed.recommendations.into_iter().map(|summary| map_summary(summary, &fav_slugs)).collect(),
+                });
+            },
+            Err(err) => {
+                if !is_connectivity_or_upstream_error(&err) {
+                    return Err(err.to_string());
                 }
+                mark_provider_unhealthy(prov);
+                primary_err = Some(err);
+            },
+        }
+    }
+
+    let alternate = alternate_provider(prov);
+    let alt_client = ProviderClient::new(alternate).map_err(|e| e.to_string())?;
+    match alt_client.get_home_feed().await {
+        Ok(feed) => {
+            mark_provider_healthy(alternate);
+            let fav_slugs = load_favorite_slugs(db_path, alternate).await?;
+            Ok(AnimeHomeFeedDto {
+                provider: alternate.as_id().to_string(),
+                provider_label: provider_label(alternate).to_string(),
+                recent_episodes: feed
+                    .recent_episodes
+                    .into_iter()
+                    .map(|ep| {
+                        let is_favorite = fav_slugs.contains(&ep.slug);
+                        AnimeRecentEpisodeDto {
+                            anime_id: ep.anime_id,
+                            slug: ep.slug,
+                            anime_title: ep.anime_title,
+                            episode_number: ep.episode_number,
+                            aired_label: ep.aired_label,
+                            cover_url: ep.cover_url,
+                            provider: ep.provider.as_id().to_string(),
+                            provider_label: provider_label(ep.provider).to_string(),
+                            is_favorite,
+                        }
+                    })
+                    .collect(),
+                recommendations: feed.recommendations.into_iter().map(|summary| map_summary(summary, &fav_slugs)).collect(),
             })
-            .collect(),
-        recommendations: feed.recommendations.into_iter().map(|summary| map_summary(summary, &fav_slugs)).collect(),
-    })
+        },
+        Err(alt_err) => {
+            if is_connectivity_or_upstream_error(&alt_err) {
+                mark_provider_unhealthy(alternate);
+            }
+            let p_err = primary_err.unwrap_or_else(|| cooldown_skipped_error(prov));
+            Err(format_provider_failure(prov, &p_err, Some((alternate, &alt_err))))
+        },
+    }
 }
 
 #[tauri::command]
@@ -642,44 +972,145 @@ pub async fn anime_search_catalog(
     page: u32,
 ) -> Result<AnimeSearchResultDto, String> {
     let prov = parse_anime_provider(&provider)?;
-    let client = ProviderClient::new(prov).map_err(|e| e.to_string())?;
-    let res = client.search(&query, page.max(1)).await.map_err(|e| e.to_string())?;
     let db_path = state.db_path()?;
-    let fav_slugs: HashSet<String> = tokio::task::spawn_blocking(move || {
-        let conn = open_anime_db(&db_path)?;
-        let entries = Database::new(&conn).anime_history(prov, true).map_err(|e| e.to_string())?;
-        Ok::<HashSet<String>, String>(entries.into_iter().map(|e| e.slug).collect())
-    })
-    .await
-    .map_err(|e| e.to_string())??;
+    let safe_page = page.max(1);
 
-    Ok(AnimeSearchResultDto {
-        provider: prov.as_id().to_string(),
-        items: res.items.into_iter().map(|item| map_summary(item, &fav_slugs)).collect(),
-        current_page: res.current_page,
-        total_pages: res.total_pages,
-        total_records: res.total_records,
-    })
+    let mut primary_err: Option<AnimeError> = None;
+    if !should_skip_primary(prov) {
+        let client = ProviderClient::new(prov).map_err(|e| e.to_string())?;
+        match client.search(&query, safe_page).await {
+            Ok(res) => {
+                mark_provider_healthy(prov);
+                let fav_slugs = load_favorite_slugs(db_path, prov).await?;
+                return Ok(AnimeSearchResultDto {
+                    provider: prov.as_id().to_string(),
+                    items: res.items.into_iter().map(|item| map_summary(item, &fav_slugs)).collect(),
+                    current_page: res.current_page,
+                    total_pages: res.total_pages,
+                    total_records: res.total_records,
+                });
+            },
+            Err(err) => {
+                if !is_connectivity_or_upstream_error(&err) {
+                    return Err(err.to_string());
+                }
+                mark_provider_unhealthy(prov);
+                primary_err = Some(err);
+            },
+        }
+    }
+
+    let alternate = alternate_provider(prov);
+    let alt_client = ProviderClient::new(alternate).map_err(|e| e.to_string())?;
+    match alt_client.search(&query, safe_page).await {
+        Ok(res) => {
+            mark_provider_healthy(alternate);
+            let fav_slugs = load_favorite_slugs(db_path, alternate).await?;
+            Ok(AnimeSearchResultDto {
+                provider: alternate.as_id().to_string(),
+                items: res.items.into_iter().map(|item| map_summary(item, &fav_slugs)).collect(),
+                current_page: res.current_page,
+                total_pages: res.total_pages,
+                total_records: res.total_records,
+            })
+        },
+        Err(alt_err) => {
+            if is_connectivity_or_upstream_error(&alt_err) {
+                mark_provider_unhealthy(alternate);
+            }
+            let p_err = primary_err.unwrap_or_else(|| cooldown_skipped_error(prov));
+            Err(format_provider_failure(prov, &p_err, Some((alternate, &alt_err))))
+        },
+    }
 }
 
 #[tauri::command]
-pub async fn anime_get_details(state: State<'_, AppState>, provider: String, slug: String) -> Result<AnimeDetailsDto, String> {
+pub async fn anime_get_details(
+    state: State<'_, AppState>,
+    provider: String,
+    slug: String,
+    title: Option<String>,
+) -> Result<AnimeDetailsDto, String> {
     let prov = parse_anime_provider(&provider)?;
-    let client = ProviderClient::new(prov).map_err(|e| e.to_string())?;
-    let details = client.get_details(&slug).await.map_err(|e| e.to_string())?;
-    let first_page = client.get_episodes(&details, 1).await.map_err(|e| e.to_string())?;
-    let mut episodes = first_page.episodes;
-    for page in 2..=first_page.total_pages {
-        let next_page = client.get_episodes(&details, page).await.map_err(|e| e.to_string())?;
-        episodes.extend(next_page.episodes);
-    }
-    if episodes.is_empty() && !details.episodes.is_empty() {
-        episodes = details.episodes.clone();
-    }
-    sort_episodes(&mut episodes);
-
     let db_path = state.db_path()?;
-    let slug_for_db = details.slug.clone();
+
+    let mut source_provider = prov;
+    let (details, episodes) = if !should_skip_primary(prov) {
+        let client = ProviderClient::new(prov).map_err(|e| e.to_string())?;
+        match fetch_all_details_and_episodes(&client, &slug).await {
+            Ok(res) => {
+                mark_provider_healthy(prov);
+                res
+            },
+            Err(err) => {
+                if is_connectivity_or_upstream_error(&err) {
+                    mark_provider_unhealthy(prov);
+                }
+                let alternate = alternate_provider(prov);
+                let alt_client = ProviderClient::new(alternate).map_err(|e| e.to_string())?;
+                let local_title = {
+                    let db_for_meta = db_path.clone();
+                    let slug_for_meta = slug.clone();
+                    tokio::task::spawn_blocking(move || lookup_local_anime_meta(&db_for_meta, prov, &slug_for_meta).map(|m| m.0))
+                        .await
+                        .ok()
+                        .flatten()
+                };
+                let known_title = title
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string)
+                    .or(local_title);
+                match resolve_on_alternate_provider(&alt_client, &slug, known_title.as_deref(), None).await {
+                    Ok(res) => {
+                        mark_provider_healthy(alternate);
+                        source_provider = alternate;
+                        res
+                    },
+                    Err(alt_err) => {
+                        if is_connectivity_or_upstream_error(&alt_err) {
+                            mark_provider_unhealthy(alternate);
+                        }
+                        return Err(format_provider_failure(prov, &err, Some((alternate, &alt_err))));
+                    },
+                }
+            },
+        }
+    } else {
+        let alternate = alternate_provider(prov);
+        let alt_client = ProviderClient::new(alternate).map_err(|e| e.to_string())?;
+        let local_title = {
+            let db_for_meta = db_path.clone();
+            let slug_for_meta = slug.clone();
+            tokio::task::spawn_blocking(move || lookup_local_anime_meta(&db_for_meta, prov, &slug_for_meta).map(|m| m.0))
+                .await
+                .ok()
+                .flatten()
+        };
+        let known_title = title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .or(local_title);
+        match resolve_on_alternate_provider(&alt_client, &slug, known_title.as_deref(), None).await {
+            Ok(res) => {
+                mark_provider_healthy(alternate);
+                source_provider = alternate;
+                res
+            },
+            Err(alt_err) => {
+                if is_connectivity_or_upstream_error(&alt_err) {
+                    mark_provider_unhealthy(alternate);
+                }
+                let p_err = cooldown_skipped_error(prov);
+                return Err(format_provider_failure(prov, &p_err, Some((alternate, &alt_err))));
+            },
+        }
+    };
+
+    let slug_for_db = slug.clone();
     let (history, is_favorite) = tokio::task::spawn_blocking(move || {
         let conn = open_anime_db(&db_path)?;
         let db = Database::new(&conn);
@@ -718,9 +1149,15 @@ pub async fn anime_get_details(state: State<'_, AppState>, provider: String, slu
         .or_else(|| mapped_episodes.first())
         .map(|ep| ep.number.clone());
 
+    let display_provider_label = if source_provider == prov {
+        provider_label(prov).to_string()
+    } else {
+        format!("{} (fallback)", provider_label(source_provider))
+    };
+
     Ok(AnimeDetailsDto {
         id: details.id,
-        slug: details.slug,
+        slug,
         title: details.title,
         synopsis: details.synopsis,
         cover_url: details.cover_url,
@@ -731,7 +1168,7 @@ pub async fn anime_get_details(state: State<'_, AppState>, provider: String, slu
         mal_id: details.mal_id,
         episodes_count: details.episodes_count,
         provider: prov.as_id().to_string(),
-        provider_label: provider_label(prov).to_string(),
+        provider_label: display_provider_label,
         is_favorite,
         watched_count,
         next_episode_number,
@@ -843,82 +1280,159 @@ pub async fn anime_start_playback(
     let variant = parse_anime_variant(request.preferred_variant.as_deref().or(Some(&app_snap.anime_variant)));
     let db_path = state.db_path()?;
 
-    let primary = Arc::new(ProviderClient::new(owner_provider).map_err(|e| e.to_string())?);
-    let details = primary.get_details(&request.slug).await.map_err(|e| e.to_string())?;
-    let first_page = primary.get_episodes(&details, 1).await.map_err(|e| e.to_string())?;
-    let mut episodes = first_page.episodes;
-    for page in 2..=first_page.total_pages {
-        episodes.extend(primary.get_episodes(&details, page).await.map_err(|e| e.to_string())?.episodes);
-    }
-    if episodes.is_empty() && !details.episodes.is_empty() {
-        episodes = details.episodes.clone();
-    }
-    sort_episodes(&mut episodes);
-    if episodes.is_empty() {
-        return Err("No episodes found for this anime".to_string());
+    let local_meta = {
+        let db_for_meta = db_path.clone();
+        let slug_for_meta = request.slug.clone();
+        tokio::task::spawn_blocking(move || lookup_local_anime_meta(&db_for_meta, owner_provider, &slug_for_meta))
+            .await
+            .ok()
+            .flatten()
+    };
+    let (local_title, local_cover, local_status) = match local_meta {
+        Some((t, c, s)) => (Some(t), c, s),
+        None => (None, None, None),
+    };
+    let known_title = request
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .or(local_title);
+    let known_cover = request
+        .cover_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .or(local_cover);
+
+    let mut primary_details: Option<AnimeDetails> = None;
+    let mut primary_err: Option<AnimeError> = None;
+
+    if !should_skip_primary(owner_provider) {
+        let primary = Arc::new(ProviderClient::new(owner_provider).map_err(|e| e.to_string())?);
+        match fetch_all_details_and_episodes(&primary, &request.slug).await {
+            Ok((details, episodes)) => {
+                mark_provider_healthy(owner_provider);
+                if episodes.is_empty() {
+                    primary_details = Some(details);
+                    primary_err = Some(AnimeError::NotFound("No episodes found for this anime".to_string()));
+                } else {
+                    let episode_index = match request.episode_number.as_deref() {
+                        Some(target) => episodes.iter().position(|ep| ep.number == target).unwrap_or(0),
+                        None => 0,
+                    };
+                    let history: Arc<dyn PlaybackHistory> = Arc::new(SqliteAnimeHistory {
+                        db_path: db_path.clone(),
+                        anime: details.clone(),
+                        watched_percent: DEFAULT_WATCHED_PERCENT,
+                    });
+                    match AnimePlaybackServer::start_with_history(
+                        primary,
+                        &details,
+                        episodes,
+                        episode_index,
+                        variant,
+                        None,
+                        Some(history),
+                    )
+                    .await
+                    {
+                        Ok(server) => {
+                            let state_json = server.state_json().await;
+                            let dto = build_snapshot_dto(&state_json, &details.slug, owner_provider, owner_provider)?;
+                            let mut guard = playback_store.active.lock().await;
+                            if let Some(mut previous) = guard.take()
+                                && let Some(mut child) = previous.external_child.take()
+                            {
+                                let _ = child.kill();
+                            }
+                            *guard = Some(ActiveAnimePlayback {
+                                server,
+                                slug: details.slug,
+                                owner_provider,
+                                source_provider: owner_provider,
+                                external_child: None,
+                            });
+                            return Ok(dto);
+                        },
+                        Err(err) => {
+                            primary_details = Some(details);
+                            primary_err = Some(err);
+                        },
+                    }
+                }
+            },
+            Err(err) => {
+                if is_connectivity_or_upstream_error(&err) {
+                    mark_provider_unhealthy(owner_provider);
+                }
+                primary_err = Some(err);
+            },
+        }
     }
 
+    let alternate = alternate_provider(owner_provider);
+    let alt_client = Arc::new(ProviderClient::new(alternate).map_err(|e| e.to_string())?);
+    let effective_primary_err = primary_err.unwrap_or_else(|| cooldown_skipped_error(owner_provider));
+
+    let (alt_details, alt_episodes) =
+        match resolve_on_alternate_provider(&alt_client, &request.slug, known_title.as_deref(), primary_details.as_ref()).await {
+            Ok(res) => res,
+            Err(alt_err) => {
+                if is_connectivity_or_upstream_error(&alt_err) {
+                    mark_provider_unhealthy(alternate);
+                }
+                return Err(format_provider_failure(owner_provider, &effective_primary_err, Some((alternate, &alt_err))));
+            },
+        };
+
+    if alt_episodes.is_empty() {
+        let empty_err = AnimeError::NotFound("No episodes found on alternate provider".to_string());
+        return Err(format_provider_failure(owner_provider, &effective_primary_err, Some((alternate, &empty_err))));
+    }
+
+    mark_provider_healthy(alternate);
+    let owner_details = primary_details.unwrap_or_else(|| {
+        build_owner_fallback_details(
+            owner_provider,
+            &request.slug,
+            known_title.as_deref(),
+            known_cover.as_deref(),
+            local_status.as_deref(),
+            &alt_details,
+        )
+    });
+    let history: Arc<dyn PlaybackHistory> = Arc::new(SqliteAnimeHistory {
+        db_path,
+        anime: owner_details,
+        watched_percent: DEFAULT_WATCHED_PERCENT,
+    });
     let episode_index = match request.episode_number.as_deref() {
-        Some(target) => episodes.iter().position(|ep| ep.number == target).unwrap_or(0),
+        Some(target) => alt_episodes.iter().position(|ep| ep.number == target).unwrap_or(0),
         None => 0,
     };
 
-    let history: Arc<dyn PlaybackHistory> = Arc::new(SqliteAnimeHistory {
-        db_path: db_path.clone(),
-        anime: details.clone(),
-        watched_percent: DEFAULT_WATCHED_PERCENT,
-    });
-
-    let mut source_provider = owner_provider;
     let server = match AnimePlaybackServer::start_with_history(
-        primary,
-        &details,
-        episodes.clone(),
+        alt_client,
+        &alt_details,
+        alt_episodes,
         episode_index,
         variant,
         None,
-        Some(history.clone()),
+        Some(history),
     )
     .await
     {
         Ok(server) => server,
-        Err(original_err) => {
-            let alternate = match owner_provider {
-                AnimeProviders::AnimeAv1 => AnimeProviders::JkAnime,
-                AnimeProviders::JkAnime => AnimeProviders::AnimeAv1,
-            };
-            let alt_client = Arc::new(ProviderClient::new(alternate).map_err(|e| e.to_string())?);
-            let candidates = alt_client.search(&details.title, 1).await.map_err(|_| original_err.to_string())?;
-            let Some(candidate) = unique_title(&details.title, &candidates.items) else {
-                return Err(original_err.to_string());
-            };
-            let alt_details = alt_client.get_details(&candidate.slug).await.map_err(|_| original_err.to_string())?;
-            if title_key(&alt_details.title) != title_key(&details.title)
-                || matches!((details.mal_id, alt_details.mal_id), (Some(a), Some(b)) if a != b)
-                || (details.anime_type != AnimeType::Unknown
-                    && alt_details.anime_type != AnimeType::Unknown
-                    && details.anime_type != alt_details.anime_type)
-            {
-                return Err(original_err.to_string());
-            }
-            let alt_server = AnimePlaybackServer::start_with_history(
-                alt_client,
-                &alt_details,
-                episodes,
-                episode_index,
-                variant,
-                None,
-                Some(history),
-            )
-            .await
-            .map_err(|_| original_err.to_string())?;
-            source_provider = alternate;
-            alt_server
+        Err(alt_err) => {
+            return Err(format_provider_failure(owner_provider, &effective_primary_err, Some((alternate, &alt_err))));
         },
     };
 
     let state_json = server.state_json().await;
-    let dto = build_snapshot_dto(&state_json, &details.slug, owner_provider, source_provider)?;
+    let dto = build_snapshot_dto(&state_json, &request.slug, owner_provider, alternate)?;
 
     let mut guard = playback_store.active.lock().await;
     if let Some(mut previous) = guard.take()
@@ -928,9 +1442,9 @@ pub async fn anime_start_playback(
     }
     *guard = Some(ActiveAnimePlayback {
         server,
-        slug: details.slug,
+        slug: request.slug,
         owner_provider,
-        source_provider,
+        source_provider: alternate,
         external_child: None,
     });
 
@@ -1028,6 +1542,11 @@ pub async fn anime_open_external_player(playback_store: State<'_, AnimePlaybackS
 
 #[tauri::command]
 pub fn anime_set_preferences(state: State<'_, AppState>, payload: AnimePreferencesPayload) -> Result<InitialAppState, String> {
+    if let Some(raw) = payload.anime_provider.as_deref()
+        && let Ok(prov) = parse_anime_provider(raw)
+    {
+        mark_provider_healthy(prov);
+    }
     state.set_anime_preferences(payload)
 }
 
@@ -1151,5 +1670,211 @@ mod tests {
         let overview_after = query_anime_overview_in_conn(&conn, Some(AnimeProviders::AnimeAv1)).unwrap();
         assert_eq!(overview_after.total_watched_episodes, 1);
         assert_eq!(overview_after.continue_watching[0].watched_episodes_count, 1);
+    }
+
+    #[test]
+    fn title_matching_and_connectivity_classification() {
+        assert_eq!(normalize_title_key("Dark Summoner: To Dekiteiru!"), "dark summoner to dekiteiru");
+        assert_eq!(slug_to_search_query("dark-summoner-to-dekiteiru"), "dark summoner to dekiteiru");
+        assert!(titles_match("Dark Summoner to Dekiteiru", "Dark Summoner: To Dekiteiru"));
+        assert!(titles_match("One Piece", "One Piece (TV)"));
+        assert!(!titles_match("One Piece", "Bleach"));
+
+        assert!(is_connectivity_or_upstream_error(&AnimeError::Http {
+            status: None,
+            message: "timed out".into()
+        }));
+        assert!(is_connectivity_or_upstream_error(&AnimeError::Http {
+            status: Some(403),
+            message: "forbidden".into()
+        }));
+        assert!(is_connectivity_or_upstream_error(&AnimeError::Http {
+            status: Some(502),
+            message: "bad gateway".into()
+        }));
+        assert!(is_connectivity_or_upstream_error(&AnimeError::RateLimited("429".into())));
+        assert!(!is_connectivity_or_upstream_error(&AnimeError::NotFound("404".into())));
+        assert!(!is_connectivity_or_upstream_error(&AnimeError::InvalidInput("bad".into())));
+    }
+
+    #[test]
+    fn provider_cooldown_skips_only_when_alternate_is_healthy() {
+        clear_provider_cooldowns();
+        assert!(!should_skip_primary(AnimeProviders::AnimeAv1));
+
+        mark_provider_unhealthy(AnimeProviders::AnimeAv1);
+        assert!(should_skip_primary(AnimeProviders::AnimeAv1));
+        assert!(!should_skip_primary(AnimeProviders::JkAnime));
+
+        // If both providers are down, never skip primary
+        mark_provider_unhealthy(AnimeProviders::JkAnime);
+        assert!(!should_skip_primary(AnimeProviders::AnimeAv1));
+        assert!(!should_skip_primary(AnimeProviders::JkAnime));
+
+        mark_provider_healthy(AnimeProviders::JkAnime);
+        assert!(should_skip_primary(AnimeProviders::AnimeAv1));
+
+        clear_provider_cooldowns();
+        assert!(!should_skip_primary(AnimeProviders::AnimeAv1));
+    }
+
+    #[test]
+    fn build_owner_fallback_details_preserves_owner_identity() {
+        let alt = AnimeDetails {
+            id: "999".into(),
+            slug: "dark-summoner-jk".into(),
+            title: "Dark Summoner Alt".into(),
+            synopsis: "Synopsis from JKAnime".into(),
+            cover_url: Some("https://jk.test/cover.jpg".into()),
+            genres: vec!["Fantasy".into()],
+            status: AnimeStatus::Ongoing,
+            anime_type: AnimeType::Tv,
+            score: Some(7.5),
+            mal_id: Some(12345),
+            episodes_count: Some(12),
+            provider: AnimeProviders::JkAnime,
+            episodes: Vec::new(),
+            csrf_token: Some("tok".into()),
+        };
+
+        let owner = build_owner_fallback_details(
+            AnimeProviders::AnimeAv1,
+            "dark-summoner-to-dekiteiru",
+            Some("Dark Summoner to Dekiteiru"),
+            Some("https://av1.test/cover.jpg"),
+            Some("Ongoing"),
+            &alt,
+        );
+
+        assert_eq!(owner.provider, AnimeProviders::AnimeAv1);
+        assert_eq!(owner.slug, "dark-summoner-to-dekiteiru");
+        assert_eq!(owner.id, "dark-summoner-to-dekiteiru");
+        assert_eq!(owner.title, "Dark Summoner to Dekiteiru");
+        assert_eq!(owner.cover_url.as_deref(), Some("https://av1.test/cover.jpg"));
+        assert_eq!(owner.status, AnimeStatus::Ongoing);
+        assert_eq!(owner.csrf_token, None);
+    }
+
+    #[tokio::test]
+    async fn resolve_on_alternate_provider_hits_direct_slug_first() {
+        let server = httpmock::MockServer::start();
+
+        server.mock(|when, then| {
+            when.method(httpmock::Method::GET).path("/dark-summoner-to-dekiteiru/");
+            then.status(200).header("set-cookie", "jk=1; Path=/").body(
+                r#"
+                    <html><head><meta name="csrf-token" content="tok_1"></head><body>
+                      <div class="anime_info">
+                        <h3>Dark Summoner to Dekiteiru</h3>
+                        <p class="scroll">Sinopsis.</p>
+                      </div>
+                      <div class="anime_pic"><img src="https://cdn.jkdesa.com/dark.jpg"></div>
+                      <div id="guardar-anime" data-anime="777"></div>
+                      <div class="anime_data"><ul>
+                        <li><span>Tipo:</span> Serie</li>
+                        <li><span>Estado:</span> <div class="enemision">En emision</div></li>
+                      </ul></div>
+                    </body></html>
+                    "#,
+            );
+        });
+
+        server.mock(|when, then| {
+            when.method(httpmock::Method::POST).path("/ajax/episodes/777/1");
+            then.status(200).json_body(serde_json::json!({
+                "total": 1,
+                "last_page": 1,
+                "current_page": 1,
+                "per_page": 16,
+                "data": [
+                    { "id": 10, "number": "1", "title": "Episodio 1", "image": "", "timestamp": "" }
+                ]
+            }));
+        });
+
+        let client = ProviderClient::with_base_url(AnimeProviders::JkAnime, server.base_url()).unwrap();
+        let (details, episodes) =
+            resolve_on_alternate_provider(&client, "dark-summoner-to-dekiteiru", Some("Dark Summoner to Dekiteiru"), None)
+                .await
+                .unwrap();
+
+        assert_eq!(details.slug, "dark-summoner-to-dekiteiru");
+        assert_eq!(episodes.len(), 1);
+        assert_eq!(episodes[0].number, "1");
+    }
+
+    #[tokio::test]
+    async fn resolve_on_alternate_provider_falls_back_to_search_on_404() {
+        let server = httpmock::MockServer::start();
+
+        server.mock(|when, then| {
+            when.method(httpmock::Method::GET).path("/dark-summoner-av1/");
+            then.status(404).body("not found");
+        });
+
+        server.mock(|when, then| {
+            when.method(httpmock::Method::GET).path("/buscar/Dark_Summoner_to_Dekiteiru/");
+            then.status(200).body(
+                r#"
+                <div class="row page_directorio">
+                  <div class="col-lg-2" data-g="ODg4">
+                    <div class="anime__item">
+                      <a href="https://jkanime.net/dark-summoner-tv/">
+                        <div class="anime__item__pic" data-setbg="https://cdn.jkdesa.com/dark.jpg"></div>
+                      </a>
+                      <div class="anime__item__text">
+                        <ul><li>En emision</li><li>Serie</li></ul>
+                        <h5><a href="https://jkanime.net/dark-summoner-tv/">Dark Summoner to Dekiteiru</a></h5>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                "#,
+            );
+        });
+
+        server.mock(|when, then| {
+            when.method(httpmock::Method::GET).path("/dark-summoner-tv/");
+            then.status(200).header("set-cookie", "jk=2; Path=/").body(
+                r#"
+                    <html><head><meta name="csrf-token" content="tok_2"></head><body>
+                      <div class="anime_info">
+                        <h3>Dark Summoner to Dekiteiru</h3>
+                        <p class="scroll">Sinopsis.</p>
+                      </div>
+                      <div class="anime_pic"><img src="https://cdn.jkdesa.com/dark.jpg"></div>
+                      <div id="guardar-anime" data-anime="888"></div>
+                      <div class="anime_data"><ul>
+                        <li><span>Tipo:</span> Serie</li>
+                        <li><span>Estado:</span> <div class="enemision">En emision</div></li>
+                      </ul></div>
+                    </body></html>
+                    "#,
+            );
+        });
+
+        server.mock(|when, then| {
+            when.method(httpmock::Method::POST).path("/ajax/episodes/888/1");
+            then.status(200).json_body(serde_json::json!({
+                "total": 2,
+                "last_page": 1,
+                "current_page": 1,
+                "per_page": 16,
+                "data": [
+                    { "id": 11, "number": "1", "title": null, "image": null, "timestamp": null },
+                    { "id": 12, "number": "2", "title": null, "image": null, "timestamp": null }
+                ]
+            }));
+        });
+
+        let client = ProviderClient::with_base_url(AnimeProviders::JkAnime, server.base_url()).unwrap();
+        let (details, episodes) =
+            resolve_on_alternate_provider(&client, "dark-summoner-av1", Some("Dark Summoner to Dekiteiru"), None)
+                .await
+                .unwrap();
+
+        assert_eq!(details.slug, "dark-summoner-tv");
+        assert_eq!(episodes.len(), 2);
+        assert_eq!(episodes[1].number, "2");
     }
 }

@@ -71,7 +71,7 @@ export function AnimeDetailView({
     setLoading(true);
     setError(null);
     try {
-      const next = await getAnimeDetails(selection.provider, selection.slug);
+      const next = await getAnimeDetails(selection.provider, selection.slug, selection.title);
       setDetails(next);
       setChunkIndex(0);
     } catch (err) {
@@ -79,7 +79,7 @@ export function AnimeDetailView({
     } finally {
       setLoading(false);
     }
-  }, [selection.provider, selection.slug]);
+  }, [selection.provider, selection.slug, selection.title]);
 
   useEffect(() => {
     void loadDetails();
@@ -88,7 +88,7 @@ export function AnimeDetailView({
   useEffect(() => {
     if (refreshTick <= 0) return;
     let active = true;
-    void getAnimeDetails(selection.provider, selection.slug)
+    void getAnimeDetails(selection.provider, selection.slug, selection.title)
       .then((next) => {
         if (active) setDetails(next);
       })
@@ -96,7 +96,7 @@ export function AnimeDetailView({
     return () => {
       active = false;
     };
-  }, [refreshTick, selection.provider, selection.slug]);
+  }, [refreshTick, selection.provider, selection.slug, selection.title]);
 
   const orderedEpisodes = useMemo(() => {
     if (!details) return [];

@@ -54,6 +54,7 @@ export function AnimeExploreView({
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [items, setItems] = useState<AnimeSummaryDto[]>([]);
+  const [resolvedProvider, setResolvedProvider] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
@@ -63,6 +64,7 @@ export function AnimeExploreView({
     async (nextQuery: string, targetPage: number) => {
       const reqId = ++searchSeqRef.current;
       setItems([]);
+      setResolvedProvider(null);
       setLoading(true);
       setError(null);
       try {
@@ -71,12 +73,14 @@ export function AnimeExploreView({
           const feed = await getAnimeHomeFeed(activeProvider);
           if (reqId !== searchSeqRef.current) return;
           setItems(feed.recommendations);
+          setResolvedProvider(feed.provider);
           setPage(1);
           setTotalPages(1);
         } else {
           const res = await searchAnimeCatalog(activeProvider, trimmed, targetPage);
           if (reqId !== searchSeqRef.current) return;
           setItems(res.items);
+          setResolvedProvider(res.provider);
           setPage(res.currentPage);
           setTotalPages(Math.max(1, res.totalPages));
         }
@@ -211,6 +215,47 @@ export function AnimeExploreView({
         </span>
       </div>
 
+      {resolvedProvider && resolvedProvider !== activeProvider && (
+        <div className="editorial-callout flex flex-wrap items-center justify-between gap-3 px-4 py-3 font-mono-editorial text-xs text-[var(--ink)]">
+          <div className="min-w-0 flex-1 space-y-1">
+            <p className="font-bold">
+              {isEn
+                ? `${activeProvider === "animeav1" ? "AnimeAV1" : "JKAnime"} is unreachable (possible network/Cloudflare block).`
+                : `${activeProvider === "animeav1" ? "AnimeAV1" : "JKAnime"} no responde (posible bloqueo de red o Cloudflare).`}
+            </p>
+            <p className="text-[11px] text-[var(--muted)]">
+              {isEn
+                ? `Showing automatic fallback results from ${resolvedProvider === "jkanime" ? "JKAnime" : "AnimeAV1"}.`
+                : `Mostrando resultados automáticamente desde ${resolvedProvider === "jkanime" ? "JKAnime" : "AnimeAV1"}.`}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void runSearch(submittedQuery, page)}
+              className="editorial-btn-secondary px-3 py-1.5 text-xs"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{isEn ? "Retry" : "Reintentar"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPage(1);
+                onSelectProvider(resolvedProvider as AnimeProviderId);
+              }}
+              className="editorial-btn-primary px-3 py-1.5 text-xs"
+            >
+              <span>
+                {isEn
+                  ? `Switch to ${resolvedProvider === "jkanime" ? "JKAnime" : "AnimeAV1"}`
+                  : `Cambiar a ${resolvedProvider === "jkanime" ? "JKAnime" : "AnimeAV1"}`}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {error && (
         <div className="editorial-callout flex flex-wrap items-center justify-between gap-3 px-4 py-3 font-mono-editorial text-xs text-[var(--red-text)]">
           <div className="min-w-0 flex-1 space-y-1">
@@ -242,6 +287,18 @@ export function AnimeExploreView({
                 className="editorial-btn-primary px-3 py-1.5 text-xs"
               >
                 <span>{isEn ? "Switch to AnimeAV1" : "Cambiar a AnimeAV1"}</span>
+              </button>
+            )}
+            {activeProvider === "animeav1" && isTauri && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPage(1);
+                  onSelectProvider("jkanime");
+                }}
+                className="editorial-btn-primary px-3 py-1.5 text-xs"
+              >
+                <span>{isEn ? "Switch to JKAnime" : "Cambiar a JKAnime"}</span>
               </button>
             )}
           </div>

@@ -136,6 +136,8 @@ export function AnimePlayerView({
   const readyRef = useRef(false);
   const markedWatchedRef = useRef<Set<string>>(new Set());
   const nativeHlsFallbackTriedRef = useRef<Set<number>>(new Set());
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
 
   const [snapshot, setSnapshot] = useState<AnimePlaybackSnapshotDto | null>(null);
   const [loading, setLoading] = useState(true);
@@ -233,6 +235,13 @@ export function AnimePlayerView({
         triedMirrorsRef.current = new Set([snap.mirrorIndex]);
         setSnapshot(snap);
         setStatusText("");
+        if (snap.sourceProvider !== snap.ownerProvider) {
+          onNotifyRef.current(
+            isEn
+              ? `Fallback source active: ${snap.sourceProviderLabel}`
+              : `Fuente de respaldo activa: ${snap.sourceProviderLabel}`,
+          );
+        }
       })
       .catch((err) => {
         if (!active) return;

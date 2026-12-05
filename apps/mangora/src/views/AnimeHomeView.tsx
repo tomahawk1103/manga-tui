@@ -393,6 +393,42 @@ export function AnimeHomeView({
         </div>
       </section>
 
+      {feed && feed.provider !== activeProvider && (
+        <div className="editorial-callout flex flex-wrap items-center justify-between gap-3 px-4 py-3 font-mono-editorial text-xs text-[var(--ink)]">
+          <div className="min-w-0 flex-1 space-y-1">
+            <p className="font-bold">
+              {isEn
+                ? `${activeProvider === "animeav1" ? "AnimeAV1" : "JKAnime"} is unreachable (possible network/Cloudflare block).`
+                : `${activeProvider === "animeav1" ? "AnimeAV1" : "JKAnime"} no responde (posible bloqueo de red o Cloudflare).`}
+            </p>
+            <p className="text-[11px] text-[var(--muted)]">
+              {isEn
+                ? `Showing automatic fallback results from ${feed.providerLabel}.`
+                : `Mostrando resultados automáticamente desde ${feed.providerLabel}.`}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void loadFeed()}
+              className="editorial-btn-secondary px-3 py-1.5 text-xs"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{isEn ? "Retry" : "Reintentar"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectProvider(feed.provider as AnimeProviderId)}
+              className="editorial-btn-primary px-3 py-1.5 text-xs"
+            >
+              <span>
+                {isEn ? `Switch to ${feed.providerLabel}` : `Cambiar a ${feed.providerLabel}`}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {feedError && (
         <div className="editorial-callout flex flex-wrap items-center justify-between gap-3 px-4 py-3 font-mono-editorial text-xs text-[var(--red-text)]">
           <div className="min-w-0 flex-1 space-y-1">
@@ -421,6 +457,15 @@ export function AnimeHomeView({
                 className="editorial-btn-primary px-3 py-1.5 text-xs"
               >
                 <span>{isEn ? "Switch to AnimeAV1" : "Cambiar a AnimeAV1"}</span>
+              </button>
+            )}
+            {activeProvider === "animeav1" && isTauri && (
+              <button
+                type="button"
+                onClick={() => onSelectProvider("jkanime")}
+                className="editorial-btn-primary px-3 py-1.5 text-xs"
+              >
+                <span>{isEn ? "Switch to JKAnime" : "Cambiar a JKAnime"}</span>
               </button>
             )}
           </div>

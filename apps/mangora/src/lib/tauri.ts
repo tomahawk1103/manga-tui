@@ -782,9 +782,17 @@ export async function searchAnimeCatalog(
   return webSearchAnimeCatalog(provider, query, page);
 }
 
-export async function getAnimeDetails(provider: string, slug: string): Promise<AnimeDetailsDto> {
+export async function getAnimeDetails(
+  provider: string,
+  slug: string,
+  title?: string,
+): Promise<AnimeDetailsDto> {
   if (isTauriRuntime()) {
-    return invoke<AnimeDetailsDto>("anime_get_details", { provider, slug });
+    return invoke<AnimeDetailsDto>("anime_get_details", {
+      provider,
+      slug,
+      title: title ?? null,
+    });
   }
   return webGetAnimeDetails(provider, slug);
 }

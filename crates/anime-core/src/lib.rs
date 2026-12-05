@@ -81,7 +81,7 @@ pub fn build_default_http_client() -> Result<reqwest::Client, AnimeError> {
         .cookie_store(true)
         .user_agent(DEFAULT_USER_AGENT)
         .timeout(Duration::from_secs(20))
-        .connect_timeout(Duration::from_secs(10))
+        .connect_timeout(Duration::from_secs(6))
         .redirect(reqwest::redirect::Policy::limited(10));
     if cfg!(test) {
         builder = builder.no_proxy();
