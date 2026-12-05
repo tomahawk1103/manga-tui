@@ -1,4 +1,4 @@
-import { handleAnimeWorkerRoute } from "./anime.ts";
+import { handleAnimeWorkerRoute } from "./anime.js";
 
 const MANGAONI_ORIGIN = "https://manga-oni.com";
 const MANGADEX_API = "https://api.mangadex.org";

@@ -1,0 +1,5 @@
+{
+  "name": "mangora-public-api",
+  "private": true,
+  "type": "module"
+}

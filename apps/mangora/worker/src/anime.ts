@@ -1249,6 +1249,105 @@ async function tioAnimeMirrors(slug: string, ep: string): Promise<RawMirror[]> {
 // Video Extractors & HLS/MP4 Proxy
 // ============================================================================
 
+async function extractVoeHls(
+  embedUrl: string,
+  referer: string,
+): Promise<{ streamTarget: string; voeRef: string; token: CachedVoeToken }> {
+  let currentUrl = embedUrl;
+  let currentReferer = referer || `${ANIMEAV1_ORIGIN}/`;
+  let html = "";
+
+  for (let hop = 0; hop < 3; hop += 1) {
+    const resp = await fetchTimeout(currentUrl, {
+      headers: { Referer: currentReferer, "User-Agent": BROWSER_UA },
+    });
+    if (!resp.ok) throw new Error(`Voe respondió ${resp.status}`);
+    currentUrl = resp.url || currentUrl;
+    html = await resp.text();
+
+    const jsRedirect = html.match(/window\.location\.href\s*=\s*['"](https?:\/\/[^'"]+)['"]/i)?.[1];
+    const metaRedirect = html.match(/<meta[^>]+http-equiv=["']refresh["'][^>]+content=["'][^"']*url=(https?:\/\/[^"'\s>]+)["']/i)?.[1];
+    const nextUrl = jsRedirect ?? metaRedirect;
+    if (nextUrl && isPublicHttpUrl(nextUrl) && nextUrl !== currentUrl) {
+      currentReferer = `${new URL(currentUrl).origin}/`;
+      currentUrl = nextUrl;
+      continue;
+    }
+    break;
+  }
+
+  const decodeVoePayload = (encoded: string): Record<string, unknown> | null => {
+    try {
+      const rot13 = encoded.replace(/[A-Za-z]/g, (c) => {
+        const base = c <= "Z" ? 65 : 97;
+        return String.fromCharCode(((c.charCodeAt(0) - base + 13) % 26) + base);
+      });
+      let cleaned = rot13;
+      for (const token of ["@$", "^^", "~@", "%?", "*~", "!!", "#&"]) {
+        cleaned = cleaned.split(token).join("");
+      }
+      const pad1 = cleaned.replace(/-/g, "+").replace(/_/g, "/").replace(/\s+/g, "");
+      const step1 = atob(pad1.padEnd(Math.ceil(pad1.length / 4) * 4, "="));
+      let shifted = "";
+      for (let i = 0; i < step1.length; i += 1) {
+        shifted += String.fromCharCode(step1.charCodeAt(i) - 3);
+      }
+      const reversed = shifted.split("").reverse().join("");
+      const jsonStr = decodeBase64Utf8(reversed);
+      if (!jsonStr) return null;
+      const parsed = JSON.parse(jsonStr);
+      return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  let hlsTarget: string | null = null;
+  let mp4Target: string | null = null;
+  for (const m of html.matchAll(/<script[^>]+type=["']application\/json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+    try {
+      const arr = JSON.parse(m[1].trim()) as unknown;
+      const first = Array.isArray(arr) && typeof arr[0] === "string" ? arr[0] : null;
+      if (!first) continue;
+      const payload = decodeVoePayload(first);
+      const hlsCand = typeof payload?.source === "string" ? payload.source.trim() : "";
+      const mp4Cand = typeof payload?.direct_access_url === "string" ? payload.direct_access_url.trim() : "";
+      if (hlsCand && isPublicHttpUrl(hlsCand)) hlsTarget = hlsCand;
+      if (mp4Cand && isPublicHttpUrl(mp4Cand)) mp4Target = mp4Cand;
+      if (hlsTarget || mp4Target) break;
+    } catch {
+      // Ignore non-payload JSON scripts
+    }
+  }
+
+  if (!hlsTarget && !mp4Target) {
+    const legacyHls = html.match(/['"]hls['"]\s*:\s*['"]([^'"]+)['"]/i)?.[1]?.trim();
+    if (legacyHls) {
+      if (/^https?:\/\//i.test(legacyHls) && isPublicHttpUrl(legacyHls)) {
+        hlsTarget = legacyHls;
+      } else {
+        const decoded = decodeBase64Utf8(legacyHls)?.trim();
+        if (decoded && isPublicHttpUrl(decoded)) {
+          if (decoded.toLowerCase().includes(".mp4") && !decoded.toLowerCase().includes(".m3u8")) {
+            mp4Target = decoded;
+          } else {
+            hlsTarget = decoded;
+          }
+        }
+      }
+    }
+  }
+
+  const chosenTarget = hlsTarget ?? mp4Target;
+  if (!chosenTarget || !isPublicHttpUrl(chosenTarget)) {
+    throw new Error("No se encontró el stream H.264 dentro de Voe");
+  }
+  const voeRef = `${new URL(currentUrl).origin}/`;
+  const token = parseVoeToken(chosenTarget, voeRef);
+  cacheVoeToken(embedUrl, token);
+  return { streamTarget: chosenTarget, voeRef, token };
+}
+
 async function resolveAnimeMirror(
   requestUrl: URL,
   embedUrl: string,
@@ -1388,105 +1487,6 @@ async function resolveAnimeMirror(
       quality: null,
     };
   }
-
-async function extractVoeHls(
-  embedUrl: string,
-  referer: string,
-): Promise<{ streamTarget: string; voeRef: string; token: CachedVoeToken }> {
-  let currentUrl = embedUrl;
-  let currentReferer = referer || `${ANIMEAV1_ORIGIN}/`;
-  let html = "";
-
-  for (let hop = 0; hop < 3; hop += 1) {
-    const resp = await fetchTimeout(currentUrl, {
-      headers: { Referer: currentReferer, "User-Agent": BROWSER_UA },
-    });
-    if (!resp.ok) throw new Error(`Voe respondió ${resp.status}`);
-    currentUrl = resp.url || currentUrl;
-    html = await resp.text();
-
-    const jsRedirect = html.match(/window\.location\.href\s*=\s*['"](https?:\/\/[^'"]+)['"]/i)?.[1];
-    const metaRedirect = html.match(/<meta[^>]+http-equiv=["']refresh["'][^>]+content=["'][^"']*url=(https?:\/\/[^"'\s>]+)["']/i)?.[1];
-    const nextUrl = jsRedirect ?? metaRedirect;
-    if (nextUrl && isPublicHttpUrl(nextUrl) && nextUrl !== currentUrl) {
-      currentReferer = `${new URL(currentUrl).origin}/`;
-      currentUrl = nextUrl;
-      continue;
-    }
-    break;
-  }
-
-  const decodeVoePayload = (encoded: string): Record<string, unknown> | null => {
-    try {
-      const rot13 = encoded.replace(/[A-Za-z]/g, (c) => {
-        const base = c <= "Z" ? 65 : 97;
-        return String.fromCharCode(((c.charCodeAt(0) - base + 13) % 26) + base);
-      });
-      let cleaned = rot13;
-      for (const token of ["@$", "^^", "~@", "%?", "*~", "!!", "#&"]) {
-        cleaned = cleaned.split(token).join("");
-      }
-      const pad1 = cleaned.replace(/-/g, "+").replace(/_/g, "/").replace(/\s+/g, "");
-      const step1 = atob(pad1.padEnd(Math.ceil(pad1.length / 4) * 4, "="));
-      let shifted = "";
-      for (let i = 0; i < step1.length; i += 1) {
-        shifted += String.fromCharCode(step1.charCodeAt(i) - 3);
-      }
-      const reversed = shifted.split("").reverse().join("");
-      const jsonStr = decodeBase64Utf8(reversed);
-      if (!jsonStr) return null;
-      const parsed = JSON.parse(jsonStr);
-      return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
-    } catch {
-      return null;
-    }
-  };
-
-  let hlsTarget: string | null = null;
-  let mp4Target: string | null = null;
-  for (const m of html.matchAll(/<script[^>]+type=["']application\/json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
-    try {
-      const arr = JSON.parse(m[1].trim()) as unknown;
-      const first = Array.isArray(arr) && typeof arr[0] === "string" ? arr[0] : null;
-      if (!first) continue;
-      const payload = decodeVoePayload(first);
-      const hlsCand = typeof payload?.source === "string" ? payload.source.trim() : "";
-      const mp4Cand = typeof payload?.direct_access_url === "string" ? payload.direct_access_url.trim() : "";
-      if (hlsCand && isPublicHttpUrl(hlsCand)) hlsTarget = hlsCand;
-      if (mp4Cand && isPublicHttpUrl(mp4Cand)) mp4Target = mp4Cand;
-      if (hlsTarget || mp4Target) break;
-    } catch {
-      // Ignore non-payload JSON scripts
-    }
-  }
-
-  if (!hlsTarget && !mp4Target) {
-    const legacyHls = html.match(/['"]hls['"]\s*:\s*['"]([^'"]+)['"]/i)?.[1]?.trim();
-    if (legacyHls) {
-      if (/^https?:\/\//i.test(legacyHls) && isPublicHttpUrl(legacyHls)) {
-        hlsTarget = legacyHls;
-      } else {
-        const decoded = decodeBase64Utf8(legacyHls)?.trim();
-        if (decoded && isPublicHttpUrl(decoded)) {
-          if (decoded.toLowerCase().includes(".mp4") && !decoded.toLowerCase().includes(".m3u8")) {
-            mp4Target = decoded;
-          } else {
-            hlsTarget = decoded;
-          }
-        }
-      }
-    }
-  }
-
-  const chosenTarget = hlsTarget ?? mp4Target;
-  if (!chosenTarget || !isPublicHttpUrl(chosenTarget)) {
-    throw new Error("No se encontró el stream H.264 dentro de Voe");
-  }
-  const voeRef = `${new URL(currentUrl).origin}/`;
-  const token = parseVoeToken(chosenTarget, voeRef);
-  cacheVoeToken(embedUrl, token);
-  return { streamTarget: chosenTarget, voeRef, token };
-}
 
   // 4. Voe (direct H.264 HLS / MP4 extraction)
   if (serverHint.toLowerCase().includes("voe") || lower.includes("voe.sx/")) {

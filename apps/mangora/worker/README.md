@@ -33,13 +33,14 @@ Y recompila la web pública hacia `docs/mangora-web/`:
 npm --prefix apps/mangora run build:web
 ```
 
-## Despliegue en Deno Deploy (espejo fuera de Cloudflare)
+## Despliegue en Vercel (espejo fuera de Cloudflare)
 
-Para evitar bloqueos de IPs de Cloudflare en España (LaLigaGate), el mismo backend es compatible con **Deno Deploy** (`*.deno.dev`) sin cambios de código:
+Para evitar bloqueos de IPs de Cloudflare en España (LaLigaGate), el mismo backend es compatible con **Vercel** (`*.vercel.app`) mediante funciones Web Standard en `api/index.ts`:
 
 - Repositorio: `tomahawk1103/manga-tui`
 - Rama: `MANGORA`
-- Entrypoint: `apps/mangora/worker/deno.ts`
+- Root Directory: `apps/mangora/worker`
+- Framework Preset: `Other`
 - Healthcheck: `GET /` o `GET /v1/health`
 
-Puedes configurar la URL primaria y los espejos de respaldo en build con `VITE_MANGORA_API_URL` y `VITE_MANGORA_FALLBACK_API_URLS` (separados por comas), o probar un endpoint al vuelo en el navegador con `?api=https://tu-proyecto.deno.dev/` (`?api=reset` para limpiar).
+Puedes configurar la URL primaria y los espejos de respaldo en build con `VITE_MANGORA_API_URL` y `VITE_MANGORA_FALLBACK_API_URLS` (separados por comas), o probar un endpoint al vuelo en el navegador con `?api=https://tu-proyecto.vercel.app/` (`?api=reset` para limpiar).
