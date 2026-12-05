@@ -334,7 +334,7 @@ pub(super) fn client() -> Result<reqwest::Client, AnimeError> {
         .user_agent(crate::DEFAULT_USER_AGENT)
         .no_gzip()
         .no_deflate()
-        .connect_timeout(Duration::from_secs(10))
+        .connect_timeout(Duration::from_secs(6))
         .read_timeout(Duration::from_secs(20))
         .dns_resolver(Arc::new(PublicDns))
         .redirect(reqwest::redirect::Policy::custom(|attempt| {

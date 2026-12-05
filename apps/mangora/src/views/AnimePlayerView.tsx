@@ -626,7 +626,9 @@ export function AnimePlayerView({
             <p className="font-display text-xl text-[var(--red-text)]">
               {isEn ? "Playback failed" : "No se pudo iniciar la reproducción"}
             </p>
-            <p className="font-mono-editorial text-xs text-[var(--muted)]">{errorText}</p>
+            <p className="max-h-48 overflow-y-auto break-words [overflow-wrap:anywhere] font-mono-editorial text-xs text-[var(--muted)]">
+              {errorText}
+            </p>
             <button
               type="button"
               onClick={() => void handleClose()}

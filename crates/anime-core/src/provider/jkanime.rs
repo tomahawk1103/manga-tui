@@ -190,16 +190,18 @@ fn infer_jkplayer_name(embed_url: &str) -> &'static str {
 fn mirror_priority(mirror: &VideoMirror) -> u8 {
     let url = mirror.embed_url.to_ascii_lowercase();
     let name = mirror.server_name.to_ascii_lowercase();
-    if url.contains("/jkplayer/umv") || name == "magi" {
+    if name == "voe" || url.contains("voe.sx/") {
         0
-    } else if url.contains("/jkplayer/um") || name == "desu" {
+    } else if url.contains("/jkplayer/umv") || name == "magi" {
         1
-    } else if name == "mp4upload" || url.contains("mp4upload.com") {
+    } else if url.contains("/jkplayer/um") || name == "desu" {
         2
-    } else if url.contains("/jkplayer/jk") || name == "desuka" {
+    } else if name == "mp4upload" || url.contains("mp4upload.com") {
         3
-    } else {
+    } else if url.contains("/jkplayer/jk") || name == "desuka" {
         4
+    } else {
+        5
     }
 }
 
@@ -1006,11 +1008,11 @@ mod tests {
 
         let mirrors = provider.get_episode_mirrors("one-piece", "1").await.unwrap();
         assert_eq!(mirrors.len(), 4);
-        assert_eq!(mirrors[0].server_name, "Magi");
-        assert_eq!(mirrors[1].server_name, "Desu");
-        assert_eq!(mirrors[2].server_name, "Mp4upload");
-        assert_eq!(mirrors[2].embed_url, "https://www.mp4upload.com/embed-te2zczstfq98.html");
-        assert_eq!(mirrors[3].server_name, "VOE");
+        assert_eq!(mirrors[0].server_name, "VOE");
+        assert_eq!(mirrors[1].server_name, "Magi");
+        assert_eq!(mirrors[2].server_name, "Desu");
+        assert_eq!(mirrors[3].server_name, "Mp4upload");
+        assert_eq!(mirrors[3].embed_url, "https://www.mp4upload.com/embed-te2zczstfq98.html");
     }
 
     #[tokio::test]

@@ -276,6 +276,7 @@ export function AnimeDetailView({
                         preferredVariant: variant,
                         title: details.title,
                         coverUrl: details.coverUrl,
+                        sourceProvider: details.sourceProvider ?? null,
                       })
                     }
                     className="editorial-btn-primary text-sm"
@@ -429,6 +430,7 @@ export function AnimeDetailView({
                           preferredVariant: variant,
                           title: details.title,
                           coverUrl: details.coverUrl,
+                          sourceProvider: details.sourceProvider ?? null,
                         })
                       }
                       className="min-w-0 flex-1 cursor-pointer text-left"
@@ -485,6 +487,7 @@ export function AnimeDetailView({
                             preferredVariant: variant,
                             title: details.title,
                             coverUrl: details.coverUrl,
+                            sourceProvider: details.sourceProvider ?? null,
                           })
                         }
                         className="editorial-btn-primary min-h-[34px] px-2.5 py-1 text-xs"

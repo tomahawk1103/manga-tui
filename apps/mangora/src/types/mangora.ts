@@ -641,6 +641,7 @@ export interface AnimeDetailsDto {
   episodesCount: number | null;
   provider: string;
   providerLabel: string;
+  sourceProvider?: string;
   isFavorite: boolean;
   watchedCount: number;
   nextEpisodeNumber: string | null;
@@ -683,6 +684,7 @@ export interface StartAnimePlaybackRequest {
   preferredVariant?: string | null;
   title?: string;
   coverUrl?: string | null;
+  sourceProvider?: string | null;
 }
 
 export interface AnimeMirrorDto {

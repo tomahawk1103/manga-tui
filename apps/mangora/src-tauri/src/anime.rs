@@ -303,6 +303,7 @@ pub struct AnimeDetailsDto {
     pub episodes_count: Option<u32>,
     pub provider: String,
     pub provider_label: String,
+    pub source_provider: String,
     pub is_favorite: bool,
     pub watched_count: u32,
     pub next_episode_number: Option<String>,
@@ -357,6 +358,8 @@ pub struct StartAnimePlaybackRequest {
     pub title: Option<String>,
     #[serde(default)]
     pub cover_url: Option<String>,
+    #[serde(default)]
+    pub source_provider: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -636,13 +639,6 @@ fn clear_provider_cooldowns() {
     }
 }
 
-fn cooldown_skipped_error(provider: AnimeProviders) -> AnimeError {
-    AnimeError::Http {
-        status: None,
-        message: format!("{} is temporarily unreachable (cooldown active)", provider_label(provider)),
-    }
-}
-
 fn normalize_title_key(title: &str) -> String {
     title
         .chars()
@@ -828,22 +824,80 @@ fn build_owner_fallback_details(
 
 fn format_provider_failure(
     primary: AnimeProviders,
-    primary_err: &AnimeError,
+    primary_err: Option<&AnimeError>,
     alt_err: Option<(AnimeProviders, &AnimeError)>,
 ) -> String {
     let primary_name = provider_label(primary);
-    let hint = if is_connectivity_or_upstream_error(primary_err) {
-        " (posible bloqueo de red o Cloudflare; prueba con VPN/WARP o cambia de fuente)"
-    } else {
-        ""
-    };
-    match alt_err {
-        Some((alt, err)) => format!(
-            "{primary_name} no responde ({primary_err}){hint}. El respaldo {} tampoco pudo resolverlo ({err}).",
+    match (primary_err, alt_err) {
+        (Some(p_err), Some((alt, err))) => {
+            let hint = if is_connectivity_or_upstream_error(p_err) {
+                " (posible bloqueo de red o Cloudflare; prueba con VPN/WARP o cambia de fuente)"
+            } else {
+                ""
+            };
+            format!(
+                "{primary_name} no responde ({p_err}){hint}. El respaldo {} tampoco pudo resolverlo ({err}).",
+                provider_label(alt)
+            )
+        },
+        (Some(p_err), None) => {
+            let hint = if is_connectivity_or_upstream_error(p_err) {
+                " (posible bloqueo de red o Cloudflare; prueba con VPN/WARP o cambia de fuente)"
+            } else {
+                ""
+            };
+            format!("{primary_name} falló: {p_err}{hint}")
+        },
+        (None, Some((alt, err))) => format!(
+            "{primary_name} está temporalmente inaccesible (posible bloqueo de red o Cloudflare). El respaldo {} tampoco pudo resolverlo ({err}).",
             provider_label(alt)
         ),
-        None => format!("{primary_name} falló: {primary_err}{hint}"),
+        (None, None) => format!("{primary_name} está temporalmente inaccesible (posible bloqueo de red o Cloudflare)."),
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn start_playback_session(
+    playback_store: &AnimePlaybackStore,
+    client: Arc<ProviderClient>,
+    source_details: &AnimeDetails,
+    episodes: Vec<AnimeEpisode>,
+    requested_episode: Option<&str>,
+    variant: AnimeVariant,
+    db_path: PathBuf,
+    owner_details: AnimeDetails,
+    owner_slug: String,
+    owner_provider: AnimeProviders,
+) -> Result<AnimePlaybackSnapshotDto, AnimeError> {
+    let source_provider = client.kind();
+    let episode_index = match requested_episode {
+        Some(target) => episodes.iter().position(|ep| ep.number == target).unwrap_or(0),
+        None => 0,
+    };
+    let history: Arc<dyn PlaybackHistory> = Arc::new(SqliteAnimeHistory {
+        db_path,
+        anime: owner_details,
+        watched_percent: DEFAULT_WATCHED_PERCENT,
+    });
+    let server =
+        AnimePlaybackServer::start_with_history(client, source_details, episodes, episode_index, variant, None, Some(history))
+            .await?;
+    let state_json = server.state_json().await;
+    let dto = build_snapshot_dto(&state_json, &owner_slug, owner_provider, source_provider).map_err(AnimeError::Persistence)?;
+    let mut guard = playback_store.active.lock().await;
+    if let Some(mut previous) = guard.take()
+        && let Some(mut child) = previous.external_child.take()
+    {
+        let _ = child.kill();
+    }
+    *guard = Some(ActiveAnimePlayback {
+        server,
+        slug: owner_slug,
+        owner_provider,
+        source_provider,
+        external_child: None,
+    });
+    Ok(dto)
 }
 
 async fn load_favorite_slugs(db_path: PathBuf, prov: AnimeProviders) -> Result<HashSet<String>, String> {
@@ -958,8 +1012,7 @@ pub async fn anime_get_home_feed(state: State<'_, AppState>, provider: Option<St
             if is_connectivity_or_upstream_error(&alt_err) {
                 mark_provider_unhealthy(alternate);
             }
-            let p_err = primary_err.unwrap_or_else(|| cooldown_skipped_error(prov));
-            Err(format_provider_failure(prov, &p_err, Some((alternate, &alt_err))))
+            Err(format_provider_failure(prov, primary_err.as_ref(), Some((alternate, &alt_err))))
         },
     }
 }
@@ -1018,8 +1071,7 @@ pub async fn anime_search_catalog(
             if is_connectivity_or_upstream_error(&alt_err) {
                 mark_provider_unhealthy(alternate);
             }
-            let p_err = primary_err.unwrap_or_else(|| cooldown_skipped_error(prov));
-            Err(format_provider_failure(prov, &p_err, Some((alternate, &alt_err))))
+            Err(format_provider_failure(prov, primary_err.as_ref(), Some((alternate, &alt_err))))
         },
     }
 }
@@ -1072,7 +1124,7 @@ pub async fn anime_get_details(
                         if is_connectivity_or_upstream_error(&alt_err) {
                             mark_provider_unhealthy(alternate);
                         }
-                        return Err(format_provider_failure(prov, &err, Some((alternate, &alt_err))));
+                        return Err(format_provider_failure(prov, Some(&err), Some((alternate, &alt_err))));
                     },
                 }
             },
@@ -1104,8 +1156,7 @@ pub async fn anime_get_details(
                 if is_connectivity_or_upstream_error(&alt_err) {
                     mark_provider_unhealthy(alternate);
                 }
-                let p_err = cooldown_skipped_error(prov);
-                return Err(format_provider_failure(prov, &p_err, Some((alternate, &alt_err))));
+                return Err(format_provider_failure(prov, None, Some((alternate, &alt_err))));
             },
         }
     };
@@ -1169,6 +1220,7 @@ pub async fn anime_get_details(
         episodes_count: details.episodes_count,
         provider: prov.as_id().to_string(),
         provider_label: display_provider_label,
+        source_provider: source_provider.as_id().to_string(),
         is_favorite,
         watched_count,
         next_episode_number,
@@ -1276,6 +1328,13 @@ pub async fn anime_start_playback(
     request: StartAnimePlaybackRequest,
 ) -> Result<AnimePlaybackSnapshotDto, String> {
     let owner_provider = parse_anime_provider(&request.provider)?;
+    let preferred_source = request
+        .source_provider
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(parse_anime_provider)
+        .transpose()?;
     let app_snap = state.snapshot()?;
     let variant = parse_anime_variant(request.preferred_variant.as_deref().or(Some(&app_snap.anime_variant)));
     let db_path = state.db_path()?;
@@ -1307,6 +1366,95 @@ pub async fn anime_start_playback(
         .map(ToString::to_string)
         .or(local_cover);
 
+    if let Some(sp) = preferred_source.filter(|sp| *sp != owner_provider) {
+        let sp_client = Arc::new(ProviderClient::new(sp).map_err(|e| e.to_string())?);
+        let sp_err = match resolve_on_alternate_provider(&sp_client, &request.slug, known_title.as_deref(), None).await {
+            Ok((sp_details, sp_episodes)) => {
+                if sp_episodes.is_empty() {
+                    AnimeError::NotFound("No episodes found on selected source provider".to_string())
+                } else {
+                    mark_provider_healthy(sp);
+                    let owner_details = build_owner_fallback_details(
+                        owner_provider,
+                        &request.slug,
+                        known_title.as_deref(),
+                        known_cover.as_deref(),
+                        local_status.as_deref(),
+                        &sp_details,
+                    );
+                    match start_playback_session(
+                        &playback_store,
+                        sp_client,
+                        &sp_details,
+                        sp_episodes,
+                        request.episode_number.as_deref(),
+                        variant,
+                        db_path.clone(),
+                        owner_details,
+                        request.slug.clone(),
+                        owner_provider,
+                    )
+                    .await
+                    {
+                        Ok(dto) => return Ok(dto),
+                        Err(err) => err,
+                    }
+                }
+            },
+            Err(err) => {
+                if is_connectivity_or_upstream_error(&err) {
+                    mark_provider_unhealthy(sp);
+                }
+                err
+            },
+        };
+
+        if !should_skip_primary(owner_provider) {
+            let owner_client = Arc::new(ProviderClient::new(owner_provider).map_err(|e| e.to_string())?);
+            match fetch_all_details_and_episodes(&owner_client, &request.slug).await {
+                Ok((details, episodes)) if !episodes.is_empty() => {
+                    mark_provider_healthy(owner_provider);
+                    match start_playback_session(
+                        &playback_store,
+                        owner_client,
+                        &details,
+                        episodes,
+                        request.episode_number.as_deref(),
+                        variant,
+                        db_path,
+                        details.clone(),
+                        details.slug.clone(),
+                        owner_provider,
+                    )
+                    .await
+                    {
+                        Ok(dto) => return Ok(dto),
+                        Err(owner_err) => {
+                            return Err(format!(
+                                "{} no pudo reproducir el episodio ({sp_err}). El respaldo {} tampoco pudo resolverlo ({owner_err}).",
+                                provider_label(sp),
+                                provider_label(owner_provider)
+                            ));
+                        },
+                    }
+                },
+                Ok(_) => {},
+                Err(owner_err) => {
+                    if is_connectivity_or_upstream_error(&owner_err) {
+                        mark_provider_unhealthy(owner_provider);
+                    }
+                    return Err(format!(
+                        "{} no pudo reproducir el episodio ({sp_err}). El respaldo {} tampoco pudo resolverlo ({owner_err}).",
+                        provider_label(sp),
+                        provider_label(owner_provider)
+                    ));
+                },
+            }
+        }
+
+        return Err(format!("{} no pudo reproducir el episodio ({sp_err}).", provider_label(sp)));
+    }
+
     let mut primary_details: Option<AnimeDetails> = None;
     let mut primary_err: Option<AnimeError> = None;
 
@@ -1319,44 +1467,21 @@ pub async fn anime_start_playback(
                     primary_details = Some(details);
                     primary_err = Some(AnimeError::NotFound("No episodes found for this anime".to_string()));
                 } else {
-                    let episode_index = match request.episode_number.as_deref() {
-                        Some(target) => episodes.iter().position(|ep| ep.number == target).unwrap_or(0),
-                        None => 0,
-                    };
-                    let history: Arc<dyn PlaybackHistory> = Arc::new(SqliteAnimeHistory {
-                        db_path: db_path.clone(),
-                        anime: details.clone(),
-                        watched_percent: DEFAULT_WATCHED_PERCENT,
-                    });
-                    match AnimePlaybackServer::start_with_history(
+                    match start_playback_session(
+                        &playback_store,
                         primary,
                         &details,
                         episodes,
-                        episode_index,
+                        request.episode_number.as_deref(),
                         variant,
-                        None,
-                        Some(history),
+                        db_path.clone(),
+                        details.clone(),
+                        details.slug.clone(),
+                        owner_provider,
                     )
                     .await
                     {
-                        Ok(server) => {
-                            let state_json = server.state_json().await;
-                            let dto = build_snapshot_dto(&state_json, &details.slug, owner_provider, owner_provider)?;
-                            let mut guard = playback_store.active.lock().await;
-                            if let Some(mut previous) = guard.take()
-                                && let Some(mut child) = previous.external_child.take()
-                            {
-                                let _ = child.kill();
-                            }
-                            *guard = Some(ActiveAnimePlayback {
-                                server,
-                                slug: details.slug,
-                                owner_provider,
-                                source_provider: owner_provider,
-                                external_child: None,
-                            });
-                            return Ok(dto);
-                        },
+                        Ok(dto) => return Ok(dto),
                         Err(err) => {
                             primary_details = Some(details);
                             primary_err = Some(err);
@@ -1375,7 +1500,6 @@ pub async fn anime_start_playback(
 
     let alternate = alternate_provider(owner_provider);
     let alt_client = Arc::new(ProviderClient::new(alternate).map_err(|e| e.to_string())?);
-    let effective_primary_err = primary_err.unwrap_or_else(|| cooldown_skipped_error(owner_provider));
 
     let (alt_details, alt_episodes) =
         match resolve_on_alternate_provider(&alt_client, &request.slug, known_title.as_deref(), primary_details.as_ref()).await {
@@ -1384,13 +1508,13 @@ pub async fn anime_start_playback(
                 if is_connectivity_or_upstream_error(&alt_err) {
                     mark_provider_unhealthy(alternate);
                 }
-                return Err(format_provider_failure(owner_provider, &effective_primary_err, Some((alternate, &alt_err))));
+                return Err(format_provider_failure(owner_provider, primary_err.as_ref(), Some((alternate, &alt_err))));
             },
         };
 
     if alt_episodes.is_empty() {
         let empty_err = AnimeError::NotFound("No episodes found on alternate provider".to_string());
-        return Err(format_provider_failure(owner_provider, &effective_primary_err, Some((alternate, &empty_err))));
+        return Err(format_provider_failure(owner_provider, primary_err.as_ref(), Some((alternate, &empty_err))));
     }
 
     mark_provider_healthy(alternate);
@@ -1404,51 +1528,21 @@ pub async fn anime_start_playback(
             &alt_details,
         )
     });
-    let history: Arc<dyn PlaybackHistory> = Arc::new(SqliteAnimeHistory {
-        db_path,
-        anime: owner_details,
-        watched_percent: DEFAULT_WATCHED_PERCENT,
-    });
-    let episode_index = match request.episode_number.as_deref() {
-        Some(target) => alt_episodes.iter().position(|ep| ep.number == target).unwrap_or(0),
-        None => 0,
-    };
 
-    let server = match AnimePlaybackServer::start_with_history(
+    start_playback_session(
+        &playback_store,
         alt_client,
         &alt_details,
         alt_episodes,
-        episode_index,
+        request.episode_number.as_deref(),
         variant,
-        None,
-        Some(history),
+        db_path,
+        owner_details,
+        request.slug,
+        owner_provider,
     )
     .await
-    {
-        Ok(server) => server,
-        Err(alt_err) => {
-            return Err(format_provider_failure(owner_provider, &effective_primary_err, Some((alternate, &alt_err))));
-        },
-    };
-
-    let state_json = server.state_json().await;
-    let dto = build_snapshot_dto(&state_json, &request.slug, owner_provider, alternate)?;
-
-    let mut guard = playback_store.active.lock().await;
-    if let Some(mut previous) = guard.take()
-        && let Some(mut child) = previous.external_child.take()
-    {
-        let _ = child.kill();
-    }
-    *guard = Some(ActiveAnimePlayback {
-        server,
-        slug: request.slug,
-        owner_provider,
-        source_provider: alternate,
-        external_child: None,
-    });
-
-    Ok(dto)
+    .map_err(|alt_err| format_provider_failure(owner_provider, primary_err.as_ref(), Some((alternate, &alt_err))))
 }
 
 #[tauri::command]
@@ -1695,6 +1789,11 @@ mod tests {
         assert!(is_connectivity_or_upstream_error(&AnimeError::RateLimited("429".into())));
         assert!(!is_connectivity_or_upstream_error(&AnimeError::NotFound("404".into())));
         assert!(!is_connectivity_or_upstream_error(&AnimeError::InvalidInput("bad".into())));
+
+        let alt_err = AnimeError::ExtractionFailed("mirrors failed".into());
+        let cooldown_msg = format_provider_failure(AnimeProviders::AnimeAv1, None, Some((AnimeProviders::JkAnime, &alt_err)));
+        assert!(cooldown_msg.contains("temporalmente inaccesible"));
+        assert!(!cooldown_msg.contains("cooldown active"));
     }
 
     #[test]

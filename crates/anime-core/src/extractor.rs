@@ -5,10 +5,12 @@ use crate::model::{ResolvedStream, VideoMirror};
 
 pub mod jkplayer;
 pub mod mp4upload;
+pub mod voe;
 pub mod zilla_hls;
 
 pub use jkplayer::JkPlayerExtractor;
 pub use mp4upload::Mp4UploadExtractor;
+pub use voe::VoeExtractor;
 pub use zilla_hls::ZillaHlsExtractor;
 
 pub trait VideoExtractor: Send + Sync {
@@ -28,6 +30,7 @@ pub enum BuiltinExtractor {
     ZillaHls(ZillaHlsExtractor),
     JkPlayer(JkPlayerExtractor),
     Mp4Upload(Mp4UploadExtractor),
+    Voe(VoeExtractor),
 }
 
 impl BuiltinExtractor {
@@ -36,6 +39,7 @@ impl BuiltinExtractor {
             Self::ZillaHls(ext) => ext.name(),
             Self::JkPlayer(ext) => ext.name(),
             Self::Mp4Upload(ext) => ext.name(),
+            Self::Voe(ext) => ext.name(),
         }
     }
 
@@ -44,6 +48,7 @@ impl BuiltinExtractor {
             Self::ZillaHls(ext) => ext.can_handle(embed_url, server_hint),
             Self::JkPlayer(ext) => ext.can_handle(embed_url, server_hint),
             Self::Mp4Upload(ext) => ext.can_handle(embed_url, server_hint),
+            Self::Voe(ext) => ext.can_handle(embed_url, server_hint),
         }
     }
 
@@ -52,6 +57,7 @@ impl BuiltinExtractor {
             Self::ZillaHls(ext) => ext.extract(client, mirror).await,
             Self::JkPlayer(ext) => ext.extract(client, mirror).await,
             Self::Mp4Upload(ext) => ext.extract(client, mirror).await,
+            Self::Voe(ext) => ext.extract(client, mirror).await,
         }
     }
 }
@@ -74,6 +80,7 @@ impl ExtractorRegistry {
                 BuiltinExtractor::ZillaHls(ZillaHlsExtractor),
                 BuiltinExtractor::JkPlayer(JkPlayerExtractor),
                 BuiltinExtractor::Mp4Upload(Mp4UploadExtractor),
+                BuiltinExtractor::Voe(VoeExtractor),
             ],
         }
     }
