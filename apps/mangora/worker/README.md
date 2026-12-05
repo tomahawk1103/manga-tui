@@ -44,3 +44,5 @@ Para evitar bloqueos de IPs de Cloudflare en España (LaLigaGate), el mismo back
 - Healthcheck: `GET /` o `GET /v1/health`
 
 Puedes configurar la URL primaria y los espejos de respaldo en build con `VITE_MANGORA_API_URL` y `VITE_MANGORA_FALLBACK_API_URLS` (separados por comas), o probar un endpoint al vuelo en el navegador con `?api=https://tu-proyecto.vercel.app/` (`?api=reset` para limpiar).
+
+Por defecto, `apps/mangora/src/web/publicApi.ts` ya usa `https://mangora-api.vercel.app/` como API pública primaria y `https://mangora-public-api.tomahawk1103.workers.dev/` como respaldo automático.

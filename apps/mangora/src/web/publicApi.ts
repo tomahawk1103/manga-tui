@@ -1,8 +1,12 @@
 /// <reference types="vite/client" />
 
+export const VERCEL_MIRROR_API = "https://mangora-api.vercel.app/";
 export const CLOUDFLARE_WORKER_API = "https://mangora-public-api.tomahawk1103.workers.dev/";
 
-export const DEFAULT_PUBLIC_API_BASES: readonly string[] = [CLOUDFLARE_WORKER_API];
+export const DEFAULT_PUBLIC_API_BASES: readonly string[] = [
+  VERCEL_MIRROR_API,
+  CLOUDFLARE_WORKER_API,
+];
 
 export const API_OVERRIDE_STORAGE_KEY = "mangora.web.apiOverride.v1";
 export const API_COOLDOWN_STORAGE_KEY = "mangora.web.apiCooldown.v1";
